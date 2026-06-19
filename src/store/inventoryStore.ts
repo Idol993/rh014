@@ -14,6 +14,8 @@ export interface InventoryItem {
   source?: string;
   purchaseOrderId?: string;
   batchNo?: string;
+  isolatedQty?: number;
+  recallOrderId?: string;
 }
 
 interface InventoryState {
@@ -21,6 +23,8 @@ interface InventoryState {
   getInventory: (storeId: string) => InventoryItem[];
   receiveStock: (storeId: string, poId: string, items: { skuId: string; skuName: string; unit: string; qty: number; batchNo?: string }[]) => void;
   deductStock: (storeId: string, skuId: string, qty: number) => boolean;
+  isolateStock: (storeId: string, skuIds: string[], recallOrderId: string, qty?: number) => void;
+  restoreIsolatedStock: (storeId: string, skuIds: string[], recallOrderId: string) => void;
 }
 
 function buildInitialInventory(storeId: string): InventoryItem[] {
@@ -100,6 +104,45 @@ export const useInventoryStore = create<InventoryState>()(
         inv[idx] = { ...inv[idx], stock: Math.round((inv[idx].stock - qty) * 10) / 10, lastUpdated: Date.now() };
         set({ items: { ...all, [storeId]: [...inv] } });
         return true;
+      },
+
+      isolateStock: (storeId, skuIds, recallOrderId, qty) => {
+        const all = { ...get().items };
+        const inv = [...(all[storeId] || buildInitialInventory(storeId))];
+        const now = Date.now();
+        for (const skuId of skuIds) {
+          const idx = inv.findIndex(x => x.skuId === skuId);
+          if (idx >= 0) {
+            const isolateQty = qty ?? Math.round(inv[idx].stock * 0.5 * 10) / 10;
+            inv[idx] = {
+              ...inv[idx],
+              isolatedQty: Math.round(((inv[idx].isolatedQty || 0) + isolateQty) * 10) / 10,
+              recallOrderId,
+              lastUpdated: now,
+            };
+          }
+        }
+        all[storeId] = inv;
+        set({ items: all });
+      },
+
+      restoreIsolatedStock: (storeId, skuIds, recallOrderId) => {
+        const all = { ...get().items };
+        const inv = [...(all[storeId] || [])];
+        const now = Date.now();
+        for (const skuId of skuIds) {
+          const idx = inv.findIndex(x => x.skuId === skuId && x.recallOrderId === recallOrderId);
+          if (idx >= 0 && inv[idx].isolatedQty) {
+            inv[idx] = {
+              ...inv[idx],
+              isolatedQty: 0,
+              recallOrderId: undefined,
+              lastUpdated: now,
+            };
+          }
+        }
+        all[storeId] = inv;
+        set({ items: all });
       },
     }),
     { name: 'rh-inventory-store' }

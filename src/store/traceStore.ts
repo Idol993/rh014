@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { TraceBatch, BatchStatus, TraceStage } from '@/types';
-import { TRACE_BATCHES } from '@/mock/data';
+import type { TraceBatch, BatchStatus, TraceStage, RecallOrder, DisposalMethod, RecallStoreProgress } from '@/types';
+import { TRACE_BATCHES, STORES } from '@/mock/data';
 
 export interface NewBatchInput {
   batchNo: string;
@@ -16,16 +16,23 @@ export interface NewBatchInput {
 
 interface TraceState {
   batches: TraceBatch[];
+  recalls: RecallOrder[];
   addBatch: (input: NewBatchInput) => TraceBatch;
   lockBatch: (batchId: string, reason?: string) => void;
   unlockBatch: (batchId: string) => void;
   searchBatches: (kw: string) => TraceBatch[];
+  initiateRecall: (batchId: string, reason: string, method: string, storeIds: string[]) => RecallOrder;
+  confirmDisposal: (recallId: string, storeId: string, disposalMethod: DisposalMethod, operator: string) => void;
+  cancelRecall: (recallId: string) => void;
 }
+
+let recallCounter = 0;
 
 export const useTraceStore = create<TraceState>()(
   persist(
     (set, get) => ({
       batches: [...TRACE_BATCHES],
+      recalls: [],
 
       addBatch: (input) => {
         const now = Date.now();
@@ -81,6 +88,94 @@ export const useTraceStore = create<TraceState>()(
           ].filter(Boolean).map(s => String(s).toLowerCase());
           return hay.some(h => h.includes(k));
         });
+      },
+
+      initiateRecall: (batchId, reason, method, storeIds) => {
+        const batch = get().batches.find(b => b.id === batchId);
+        if (!batch) throw new Error('Batch not found');
+        recallCounter += 1;
+        const recallId = `RC${Date.now().toString(36).toUpperCase()}`;
+        const stores: RecallStoreProgress[] = storeIds.map(sid => {
+          const s = STORES.find(x => x.id === sid);
+          return {
+            storeId: sid,
+            storeName: s ? `${s.city}${s.name}` : sid,
+            status: 'pending' as RecallStoreProgress['status'],
+          };
+        });
+        const recall: RecallOrder = {
+          id: recallId,
+          batchId,
+          batchNo: batch.batchNo,
+          skuName: batch.skuName || batch.ingredientName || '未知食材',
+          reason,
+          method,
+          stores,
+          createdAt: Date.now(),
+        };
+        const recallNode = {
+          stage: 'recall' as TraceStage,
+          timestamp: Date.now(),
+          operator: '食品安全部',
+          location: '总部·食品安全指挥中心',
+          note: `发起召回 · 原因: ${reason} · 处置方式: ${method} · 涉及${stores.length}家门店`,
+        };
+        set(s => ({
+          recalls: [recall, ...s.recalls],
+          batches: s.batches.map(b => b.id === batchId ? {
+            ...b,
+            status: 'recalling' as BatchStatus,
+            recallOrderId: recallId,
+            timeline: [...(b.timeline || b.traceChain || []), recallNode],
+          } : b),
+        }));
+        return recall;
+      },
+
+      confirmDisposal: (recallId, storeId, disposalMethod, operator) => {
+        const methodLabel: Record<DisposalMethod, string> = {
+          scrap: '报废销毁',
+          return_kitchen: '退回央厨',
+          reinspect_pass: '复检放行',
+        };
+        set(s => {
+          const updatedRecalls = s.recalls.map(r => {
+            if (r.id !== recallId) return r;
+            const newStores = r.stores.map(st => {
+              if (st.storeId !== storeId) return st;
+              return { ...st, status: 'confirmed' as RecallStoreProgress['status'], disposalMethod, confirmedAt: Date.now(), confirmedBy: operator };
+            });
+            return { ...r, stores: newStores };
+          });
+          const recall = updatedRecalls.find(r => r.id === recallId);
+          const allConfirmed = recall && recall.stores.every(st => st.status === 'confirmed');
+          const batchId = recall?.batchId;
+          const disposalNode = {
+            stage: 'disposal' as TraceStage,
+            timestamp: Date.now(),
+            operator,
+            location: recall?.stores.find(st => st.storeId === storeId)?.storeName || storeId,
+            note: `门店处置确认: ${methodLabel[disposalMethod]}`,
+          };
+          const updatedBatches = s.batches.map(b => {
+            if (b.id !== batchId) return b;
+            return {
+              ...b,
+              status: allConfirmed ? 'recalled' as BatchStatus : b.status,
+              timeline: [...(b.timeline || b.traceChain || []), disposalNode],
+            };
+          });
+          return { recalls: updatedRecalls, batches: updatedBatches };
+        });
+      },
+
+      cancelRecall: (recallId) => {
+        const recall = get().recalls.find(r => r.id === recallId);
+        if (!recall) return;
+        set(s => ({
+          recalls: s.recalls.map(r => r.id === recallId ? { ...r, stores: r.stores.map(st => ({ ...st, status: 'confirmed' as RecallStoreProgress['status'], disposalMethod: 'reinspect_pass' as DisposalMethod, confirmedAt: Date.now(), confirmedBy: '系统自动' })) } : r),
+          batches: s.batches.map(b => b.id === recall.batchId ? { ...b, status: 'normal' as BatchStatus, recallOrderId: undefined, lockReason: undefined } : b),
+        }));
       },
     }),
     { name: 'rh-trace-store' }

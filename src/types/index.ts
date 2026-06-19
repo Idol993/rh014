@@ -120,8 +120,30 @@ export interface PurchaseOrder {
   etaAt?: number;
 }
 
-export type BatchStatus = 'normal' | 'locked';
-export type TraceStage = 'supplier' | 'kitchen' | 'logistics' | 'store';
+export type BatchStatus = 'normal' | 'locked' | 'recalling' | 'recalled';
+export type TraceStage = 'supplier' | 'kitchen' | 'logistics' | 'store' | 'recall' | 'disposal';
+export type DisposalMethod = 'scrap' | 'return_kitchen' | 'reinspect_pass';
+export type RecallStoreStatus = 'pending' | 'confirmed';
+
+export interface RecallStoreProgress {
+  storeId: string;
+  storeName: string;
+  status: RecallStoreStatus;
+  disposalMethod?: DisposalMethod;
+  confirmedAt?: number;
+  confirmedBy?: string;
+}
+
+export interface RecallOrder {
+  id: string;
+  batchId: string;
+  batchNo: string;
+  skuName: string;
+  reason: string;
+  method: string;
+  stores: RecallStoreProgress[];
+  createdAt: number;
+}
 
 export interface TraceNode {
   stage: TraceStage;
@@ -163,6 +185,7 @@ export interface TraceBatch {
   totalQty?: number;
   purchaseOrderId?: string;
   lockReason?: string;
+  recallOrderId?: string;
 }
 
 export interface KpiOverview {

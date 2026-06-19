@@ -516,7 +516,7 @@ export default function Supply() {
 
       {activeTab === 'inventory' && (
         <div className="space-y-4 animate-fade-in-up">
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-5 gap-3">
             <div className="card p-4">
               <div className="text-[11px] text-ink-500 mb-1">SKU 总数</div>
               <div className="font-display text-xl font-bold text-ink-800">{inventory.length}</div>
@@ -530,7 +530,7 @@ export default function Supply() {
             <div className="card p-4">
               <div className="text-[11px] text-ink-500 mb-1">安全库存</div>
               <div className="font-display text-xl font-bold text-success-600">
-                {inventory.filter(i => i.stock > i.minStock).length}
+                {inventory.filter(i => (i.stock - (i.isolatedQty || 0)) > i.minStock).length}
               </div>
             </div>
             <div className="card p-4 border-l-4 border-l-danger-500">
@@ -538,7 +538,15 @@ export default function Supply() {
                 <AlertTriangle size={11} /> 库存预警
               </div>
               <div className="font-display text-xl font-bold text-danger-600">
-                {inventory.filter(i => i.stock <= i.minStock).length}
+                {inventory.filter(i => (i.stock - (i.isolatedQty || 0)) <= i.minStock).length}
+              </div>
+            </div>
+            <div className="card p-4 border-l-4 border-l-warning-500">
+              <div className="text-[11px] text-warning-600 mb-1 flex items-center gap-1">
+                <AlertTriangle size={11} /> 召回隔离
+              </div>
+              <div className="font-display text-xl font-bold text-warning-600">
+                {inventory.filter(i => (i.isolatedQty || 0) > 0).length}
               </div>
             </div>
           </div>
@@ -547,7 +555,7 @@ export default function Supply() {
             <div className="p-4 flex flex-wrap gap-3 items-center justify-between border-b border-ink-100 dark:border-ink-800">
               <div>
                 <h3 className="font-semibold text-ink-800 flex items-center gap-2"><Archive size={16} className="text-brand-500" /> 当前门店库存</h3>
-                <p className="text-xs text-ink-400 mt-0.5">收货后自动入库 · 低于安全库存自动触发预警</p>
+                <p className="text-xs text-ink-400 mt-0.5">收货后自动入库 · 低于安全库存自动触发预警 · 召回隔离量单独标注</p>
               </div>
               <div className="relative">
                 <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
@@ -560,7 +568,9 @@ export default function Supply() {
                   <tr className="text-[11px] uppercase tracking-wider text-ink-500">
                     <th className="text-left px-4 py-2.5 font-medium">食材</th>
                     <th className="text-left px-3 py-2.5 font-medium">分类</th>
-                    <th className="text-right px-3 py-2.5 font-medium">当前库存</th>
+                    <th className="text-right px-3 py-2.5 font-medium">总库存</th>
+                    <th className="text-right px-3 py-2.5 font-medium">隔离量</th>
+                    <th className="text-right px-3 py-2.5 font-medium">可用量</th>
                     <th className="text-right px-3 py-2.5 font-medium">安全库存</th>
                     <th className="text-right px-3 py-2.5 font-medium">库存水位</th>
                     <th className="text-left px-3 py-2.5 font-medium">状态</th>
@@ -570,23 +580,36 @@ export default function Supply() {
                 <tbody>
                   {inventory
                     .filter(i => !invKw.trim() || i.skuName.toLowerCase().includes(invKw.trim().toLowerCase()))
-                    .sort((a, b) => (a.stock / a.maxStock) - (b.stock / b.maxStock))
+                    .sort((a, b) => {
+                      if ((a.isolatedQty || 0) > 0 && !(b.isolatedQty || 0)) return -1;
+                      if (!(a.isolatedQty || 0) && (b.isolatedQty || 0) > 0) return 1;
+                      return (a.stock / a.maxStock) - (b.stock / b.maxStock);
+                    })
                     .map((it, i) => {
                       const ratio = Math.min(1, it.stock / Math.max(1, it.maxStock));
-                      const warn = it.stock <= it.minStock;
-                      const low = !warn && it.stock <= it.minStock * 1.5;
+                      const available = Math.max(0, Math.round((it.stock - (it.isolatedQty || 0)) * 10) / 10);
+                      const warn = available <= it.minStock;
+                      const low = !warn && available <= it.minStock * 1.5;
+                      const isolated = (it.isolatedQty || 0) > 0;
                       return (
                         <tr key={it.skuId} className={cn(
                           'border-t border-ink-100 dark:border-ink-800 transition-colors',
-                          warn && 'bg-danger-50/40 hover:bg-danger-50/60'
+                          isolated && 'bg-warning-50/30',
+                          warn && !isolated && 'bg-danger-50/40',
                         )}>
                           <td className="px-4 py-3">
                             <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-lg bg-ink-50 flex items-center justify-center text-base">
+                              <div className={cn(
+                                'w-8 h-8 rounded-lg flex items-center justify-center text-base',
+                                isolated ? 'bg-warning-100' : 'bg-ink-50'
+                              )}>
                                 {['🥩', '🥗', '🌾', '🍋', '🥚', '🧀', '🫐', '🍞', '🌶️', '🥕', '🧄', '🍄'][i % 12]}
                               </div>
                               <div>
-                                <div className="font-semibold text-ink-800 text-sm">{it.skuName}</div>
+                                <div className="font-semibold text-ink-800 text-sm flex items-center gap-1.5">
+                                  {it.skuName}
+                                  {isolated && <span className="chip-warning !text-[9px] !py-0">隔离中</span>}
+                                </div>
                                 <div className="text-[10px] text-ink-400 mt-0.5 font-mono">{it.skuId.toUpperCase()}</div>
                               </div>
                             </div>
@@ -594,9 +617,19 @@ export default function Supply() {
                           <td className="px-3 py-3">
                             <span className="chip-info !text-[10px]">{it.category}</span>
                           </td>
+                          <td className="px-3 py-3 text-right font-mono text-sm text-ink-700">
+                            {it.stock} {it.unit}
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            {isolated ? (
+                              <span className="font-mono font-bold text-sm text-warning-600">{it.isolatedQty} {it.unit}</span>
+                            ) : (
+                              <span className="text-ink-300 text-sm">-</span>
+                            )}
+                          </td>
                           <td className="px-3 py-3 text-right">
                             <span className={cn('font-mono font-bold text-sm', warn ? 'text-danger-600' : low ? 'text-warning-600' : 'text-ink-800')}>
-                              {it.stock} {it.unit}
+                              {available} {it.unit}
                             </span>
                           </td>
                           <td className="px-3 py-3 text-right text-ink-500 font-mono text-sm">{it.minStock} {it.unit}</td>
@@ -612,7 +645,11 @@ export default function Supply() {
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            {warn ? (
+                            {isolated ? (
+                              <span className="chip-warning !text-[10px] inline-flex items-center gap-1">
+                                <AlertTriangle size={10} /> 召回隔离
+                              </span>
+                            ) : warn ? (
                               <span className="chip-danger !text-[10px] inline-flex items-center gap-1">
                                 <AlertTriangle size={10} /> 低于安全线
                               </span>
@@ -624,7 +661,15 @@ export default function Supply() {
                           </td>
                           <td className="px-4 py-3">
                             <div className="text-xs text-ink-500">
-                              {it.purchaseOrderId ? (
+                              {it.recallOrderId ? (
+                                <>
+                                  <div className="text-[11px] text-warning-600 font-mono flex items-center gap-1">
+                                    <AlertTriangle size={10} /> {it.recallOrderId}
+                                  </div>
+                                  {it.batchNo && <div className="text-[10px] text-brand-500">批次 {it.batchNo}</div>}
+                                  <div className="text-[10px] text-ink-400 mt-0.5">{formatAgo(it.lastUpdated)}</div>
+                                </>
+                              ) : it.purchaseOrderId ? (
                                 <>
                                   <div className="text-[11px] text-ink-600 font-mono">{it.purchaseOrderId.toUpperCase()}</div>
                                   {it.batchNo && <div className="text-[10px] text-brand-500">批次 {it.batchNo}</div>}

@@ -34,8 +34,10 @@ export const purchaseStatusMap: Record<PurchaseStatus, { label: string; chip: st
 };
 
 export const batchStatusMap: Record<BatchStatus, { label: string; chip: string }> = {
-  normal: { label: '正常',   chip: 'chip-success' },
+  normal: { label: '正常', chip: 'chip-success' },
   locked: { label: '已锁定', chip: 'chip-danger' },
+  recalling: { label: '召回中', chip: 'chip-warning' },
+  recalled: { label: '已召回', chip: 'chip-accent' },
 };
 
 export const traceStageMap: Record<TraceStage, { label: string; icon: string; color: string }> = {
@@ -43,6 +45,8 @@ export const traceStageMap: Record<TraceStage, { label: string; icon: string; co
   kitchen:   { label: '中央厨房', icon: '🍳', color: 'text-accent-500' },
   logistics: { label: '冷链物流', icon: '🚛', color: 'text-warning-500' },
   store:     { label: '门店收货', icon: '🏪', color: 'text-success-500' },
+  recall:    { label: '批次召回', icon: '🚨', color: 'text-danger-500' },
+  disposal:  { label: '门店处置', icon: '📋', color: 'text-accent-600' },
 };
 
 export function formatCurrency(n: number): string {
