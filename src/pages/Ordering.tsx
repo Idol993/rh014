@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
 import {
-  Search, Plus, Minus, ShoppingCart, X, Clock, Sparkles, MapPin, User, Tag, Check, ChevronRight, Flame, Star,
+  Search, Plus, Minus, ShoppingCart, X, Clock, Sparkles, MapPin, User, Tag, Check, ChevronRight, Flame, Star, AlertTriangle, Gift,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { DISHES } from '@/mock/data';
+import { useDishStore } from '@/store/dishStore';
 import { useCartStore } from '@/store/cartStore';
 import { useAuthStore } from '@/store/authStore';
 import { useOrderStore } from '@/store/orderStore';
-import type { Dish, DishCategory, OrderItem } from '@/types';
+import { useMemberStore } from '@/store/memberStore';
+import type { Dish, DishCategory, OrderItem, Coupon } from '@/types';
+import { memberLevelMap, maskPhone } from '@/utils/formatters';
 import { pushToast } from '@/components/Topbar';
 
 const CATEGORIES: (DishCategory | '推荐')[] = ['推荐', '招牌', '热菜', '主食', '汤品', '饮品', '小吃'];
@@ -16,8 +18,36 @@ function DishCard({ dish, onAdd }: { dish: Dish; onAdd: (d: Dish) => void }) {
   const cartItems = useCartStore(s => s.items);
   const cartQty = cartItems.find(it => it.dishId === dish.id)?.quantity ?? 0;
   const updateQty = useCartStore(s => s.updateQty);
+  const canAddToCart = useDishStore(s => s.canAddToCart);
   const soldOut = dish.stock === 0;
   const lowStock = dish.stock > 0 && dish.stock <= 5;
+  const remaining = Math.max(0, dish.stock - cartQty);
+
+  const handleAdd = () => {
+    const check = canAddToCart(dish.id, 1, cartQty);
+    if (!check.ok) {
+      pushToast({ type: 'warn', title: '库存不足', desc: `${dish.name} 仅剩 ${dish.stock} 份` });
+      return;
+    }
+    onAdd(dish);
+  };
+
+  const handleMinus = () => {
+    if (cartQty - 1 <= 0) {
+      updateQty(dish.id, 0);
+    } else {
+      updateQty(dish.id, cartQty - 1);
+    }
+  };
+
+  const handlePlus = () => {
+    const check = canAddToCart(dish.id, 1, cartQty);
+    if (!check.ok) {
+      pushToast({ type: 'warn', title: '库存不足', desc: `${dish.name} 仅剩 ${dish.stock} 份` });
+      return;
+    }
+    onAdd(dish);
+  };
 
   return (
     <div className={cn(
@@ -71,27 +101,38 @@ function DishCard({ dish, onAdd }: { dish: Dish; onAdd: (d: Dish) => void }) {
           <div className="flex items-baseline gap-1">
             <span className="text-xs text-accent-500">¥</span>
             <span className="text-xl font-bold text-accent-600 font-display leading-none">{dish.price}</span>
+            {remaining > 0 && remaining <= 5 && (
+              <span className="ml-2 text-[10px] text-warning-600 font-medium">还可加{remaining}份</span>
+            )}
           </div>
           {cartQty > 0 ? (
             <div className="flex items-center gap-2 bg-accent-50 rounded-full px-1.5 py-1">
               <button
-                onClick={() => updateQty(dish.id, cartQty - 1)}
+                onClick={handleMinus}
                 className="w-6 h-6 rounded-full bg-white border border-accent-200 flex items-center justify-center text-accent-500 hover:bg-accent-500 hover:text-white transition-colors"
               >
                 <Minus size={13} />
               </button>
               <span className="text-sm font-bold text-accent-600 w-5 text-center">{cartQty}</span>
               <button
-                onClick={() => onAdd(dish)}
-                className="w-6 h-6 rounded-full bg-accent-gradient text-white flex items-center justify-center hover:scale-110 transition-transform shadow-sm"
+                onClick={handlePlus}
+                disabled={remaining === 0}
+                className={cn(
+                  'w-6 h-6 rounded-full text-white flex items-center justify-center hover:scale-110 transition-transform shadow-sm',
+                  remaining === 0 ? 'bg-ink-300 cursor-not-allowed hover:scale-100' : 'bg-accent-gradient'
+                )}
               >
                 <Plus size={13} />
               </button>
             </div>
           ) : (
             <button
-              onClick={() => onAdd(dish)}
-              className="w-8 h-8 rounded-full bg-accent-gradient text-white flex items-center justify-center hover:scale-110 active:scale-95 transition-all shadow-glow"
+              onClick={handleAdd}
+              disabled={soldOut}
+              className={cn(
+                'w-8 h-8 rounded-full text-white flex items-center justify-center transition-all shadow-glow',
+                soldOut ? 'bg-ink-300 cursor-not-allowed' : 'bg-accent-gradient hover:scale-110 active:scale-95'
+              )}
               aria-label="添加到购物车"
             >
               <Plus size={16} strokeWidth={2.5} />
@@ -107,12 +148,41 @@ export default function Ordering() {
   const { user } = useAuthStore();
   const cart = useCartStore();
   const addOrder = useOrderStore(s => s.addOrder);
+  const dishes = useDishStore(s => s.dishes);
+  const decrementStock = useDishStore(s => s.decrementStock);
+  const getDish = useDishStore(s => s.getDish);
   const [activeCat, setActiveCat] = useState<DishCategory | '推荐'>('推荐');
   const [kw, setKw] = useState('');
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [showCart, setShowCart] = useState(false);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedCouponId, setSelectedCouponId] = useState<string | null>(null);
+  const members = useMemberStore(s => s.members);
+  const getAvailableCoupons = useMemberStore(s => s.getAvailableCoupons);
+  const useCoupon = useMemberStore(s => s.useCoupon);
 
-  const availableDishes = useMemo(() => DISHES.filter(d => d.stock > 0), []);
+  const selectedMember = useMemo(
+    () => selectedMemberId ? members.find(m => m.id === selectedMemberId) ?? null : null,
+    [selectedMemberId, members]
+  );
+  const cartTotal = cart.totalAmount();
+  const availableCoupons = useMemo(
+    () => selectedMemberId ? getAvailableCoupons(selectedMemberId, cartTotal) : [],
+    [selectedMemberId, cartTotal, getAvailableCoupons]
+  );
+  const selectedCoupon = useMemo(
+    () => availableCoupons.find(c => c.id === selectedCouponId) ?? null,
+    [availableCoupons, selectedCouponId]
+  );
+  const discountAmount = useMemo(() => {
+    if (!selectedCoupon) return 0;
+    return selectedCoupon.type === 'amount'
+      ? selectedCoupon.value
+      : Math.round(cartTotal * (1 - selectedCoupon.value));
+  }, [selectedCoupon, cartTotal]);
+  const finalAmount = Math.max(0, cartTotal - discountAmount);
+
+  const availableDishes = useMemo(() => dishes.filter(d => d.stock > 0), [dishes]);
 
   const filtered = useMemo(() => {
     let list = activeCat === '推荐'
@@ -127,8 +197,10 @@ export default function Ordering() {
 
   const recommends = useMemo(() => {
     if (!selectedDish?.recommendPairs?.length) return [];
-    return selectedDish.recommendPairs.map(id => DISHES.find(d => d.id === id)).filter(Boolean) as Dish[];
-  }, [selectedDish]);
+    return selectedDish.recommendPairs
+      .map(id => dishes.find(d => d.id === id))
+      .filter(d => d && d.stock > 0) as Dish[];
+  }, [selectedDish, dishes]);
 
   const handleAdd = (d: Dish) => {
     cart.addDish(d, 1);
@@ -137,6 +209,17 @@ export default function Ordering() {
 
   const placeOrder = () => {
     if (cart.items.length === 0) return;
+    const overStock = cart.items
+      .map(it => ({ it, dish: getDish(it.dishId) }))
+      .filter(({ dish }) => dish && dish.stock < cart.items.find(c => c.dishId === dish.id)!.quantity);
+    if (overStock.length > 0) {
+      const names = overStock.map(({ it, dish }) => `${dish!.name}(需${it.quantity}/余${dish!.stock})`).join('、');
+      pushToast({ type: 'warn', title: '库存不足，请调整', desc: names });
+      return;
+    }
+    for (const it of cart.items) {
+      decrementStock(it.dishId, it.quantity);
+    }
     const storeId = user?.storeId ?? 's01';
     const items: OrderItem[] = cart.items.map(it => ({
       dishId: it.dishId,
@@ -145,13 +228,52 @@ export default function Ordering() {
       price: it.price,
       cookTime: it.cookTime,
     }));
+
+    let usedCouponId: string | undefined;
+    let usedCouponName: string | undefined;
+    let final = cart.totalAmount();
+    if (selectedMemberId && selectedCoupon) {
+      const ok = useCoupon(selectedMemberId, selectedCoupon.id, `TMP_${Date.now()}`);
+      if (ok) {
+        usedCouponId = selectedCoupon.id;
+        usedCouponName = selectedCoupon.name;
+        final = finalAmount;
+      }
+    }
+
     const order = addOrder(storeId, {
       tableNo: cart.tableNo,
       items,
       totalAmount: cart.totalAmount(),
     });
-    pushToast({ type: 'success', title: '🎉 下单成功', desc: `订单 ${order.orderNo} · ${cart.items.length}道菜品已发送后厨` });
+
+    useOrderStore.setState(s => ({
+      ordersMap: {
+        ...s.ordersMap,
+        [storeId]: s.ordersMap[storeId].map(o =>
+          o.id === order.id
+            ? {
+                ...o,
+                memberId: selectedMemberId ?? undefined,
+                memberName: selectedMember?.name,
+                memberLevel: selectedMember?.level,
+                usedCouponId,
+                usedCouponName,
+                discountAmount,
+                finalAmount: final,
+              }
+            : o
+        ),
+      },
+    }));
+
+    pushToast({
+      type: 'success',
+      title: '🎉 下单成功',
+      desc: `订单 ${order.orderNo} · ${cart.items.length}道菜品 · ${discountAmount > 0 ? `已用${usedCouponName}优惠¥${discountAmount} · ` : ''}实付¥${final}`,
+    });
     cart.clear();
+    setSelectedCouponId(null);
     setShowCart(false);
   };
 
@@ -200,8 +322,8 @@ export default function Ordering() {
                   ? availableDishes.filter(d => d.isHot || d.salesVolume > 200).length
                   : availableDishes.filter(d => d.category === cat).length;
                 const totalCount = cat === '推荐'
-                  ? DISHES.filter(d => d.isHot || d.salesVolume > 200).length
-                  : DISHES.filter(d => d.category === cat).length;
+                  ? dishes.filter(d => d.isHot || d.salesVolume > 200).length
+                  : dishes.filter(d => d.category === cat).length;
                 const soldOutCount = totalCount - count;
                 return (
                   <button
@@ -236,7 +358,7 @@ export default function Ordering() {
                   <span className="font-semibold text-ink-800 text-sm">为您推荐 · 基于千万级历史订单智能搭配</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {DISHES.filter(d => d.isHot).slice(0, 4).map(d => (
+                  {dishes.filter(d => d.isHot && d.stock > 0).slice(0, 4).map(d => (
                     <button key={d.id} onClick={() => setSelectedDish(d)}
                       className="flex items-center gap-2 rounded-xl p-2 bg-white border border-ink-100 hover:border-accent-300 hover:shadow-sm transition-all text-left">
                       <span className="text-2xl">{d.image}</span>
@@ -447,18 +569,141 @@ export default function Ordering() {
             </div>
 
             <div className="p-4 border-t border-ink-100 bg-gradient-to-b from-white to-ink-50 space-y-3">
+              <div className="space-y-2.5">
+                <div className="rounded-xl border border-ink-100 overflow-hidden">
+                  <button
+                    onClick={() => setSelectedMemberId(selectedMember ? null : 'm01')}
+                    className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left bg-white hover:bg-ink-50/60 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <User size={15} className={selectedMember ? 'text-accent-500' : 'text-ink-400'} />
+                      <div className="min-w-0">
+                        {selectedMember ? (
+                          <>
+                            <div className="text-sm font-semibold text-ink-800 truncate flex items-center gap-1.5">
+                              {selectedMember.name}
+                              <span className={cn(memberLevelMap[selectedMember.level].chip, '!text-[9px] !py-0 !px-1.5')}>
+                                {memberLevelMap[selectedMember.level].label}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-ink-400">{maskPhone(selectedMember.phone)}</div>
+                          </>
+                        ) : (
+                          <span className="text-sm text-ink-500">点击选择会员（享优惠抵扣）</span>
+                        )}
+                      </div>
+                    </div>
+                    <ChevronRight size={14} className={cn('text-ink-300 transition-transform', selectedMember && 'rotate-90')} />
+                  </button>
+                  {selectedMemberId && !selectedMember && (
+                    <div className="border-t border-ink-100 max-h-48 overflow-y-auto divide-y divide-ink-50 bg-white">
+                      {members.slice(0, 8).map(m => (
+                        <button
+                          key={m.id}
+                          onClick={() => { setSelectedMemberId(m.id); setSelectedCouponId(null); }}
+                          className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-accent-50/50 transition-colors"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-lg">{m.avatar}</span>
+                            <div>
+                              <div className="text-xs font-medium text-ink-800 flex items-center gap-1.5">
+                                {m.name}
+                                <span className={cn(memberLevelMap[m.level].chip, '!text-[9px] !py-0 !px-1.5')}>
+                                  {memberLevelMap[m.level].label}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-ink-400">{maskPhone(m.phone)} · 可用券 {m.coupons.filter(c => !c.isUsed).length}张</div>
+                            </div>
+                          </div>
+                          {selectedMemberId === m.id && <Check size={14} className="text-accent-500" />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {selectedMember && (
+                  <div className="rounded-xl border border-ink-100 bg-white overflow-hidden">
+                    <div className="px-3 py-2 flex items-center justify-between border-b border-ink-50">
+                      <span className="text-xs font-semibold text-ink-700 flex items-center gap-1.5">
+                        <Gift size={13} className="text-accent-500" />
+                        可用优惠券
+                      </span>
+                      <button
+                        onClick={() => setSelectedCouponId(selectedCouponId ? null : null)}
+                        className="text-[10px] text-ink-400 hover:text-danger-500"
+                      >
+                        {selectedCouponId ? '不使用券' : `共${availableCoupons.length}张可用`}
+                      </button>
+                    </div>
+                    {availableCoupons.length === 0 ? (
+                      <div className="px-3 py-3 text-center text-[11px] text-ink-400">
+                        暂无满足 ¥{cartTotal} 门槛的可用券
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-ink-50 max-h-44 overflow-y-auto">
+                        {availableCoupons.map(c => {
+                          const active = selectedCouponId === c.id;
+                          return (
+                            <button
+                              key={c.id}
+                              onClick={() => setSelectedCouponId(active ? null : c.id)}
+                              className={cn(
+                                'w-full px-3 py-2.5 flex items-center gap-3 text-left transition-colors',
+                                active ? 'bg-accent-50/70' : 'hover:bg-ink-50'
+                              )}
+                            >
+                              <div className={cn(
+                                'w-14 text-center shrink-0 py-1 rounded-lg',
+                                active ? 'bg-accent-gradient text-white' : 'bg-gradient-to-br from-accent-50 to-brand-50 text-accent-600'
+                              )}>
+                                {c.type === 'amount' ? (
+                                  <>
+                                    <div className="font-display text-base font-bold leading-none">¥{c.value}</div>
+                                    <div className="text-[9px] mt-0.5">{c.threshold > 0 ? `满${c.threshold}` : '无门槛'}</div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="font-display text-base font-bold leading-none">{c.value * 10}折</div>
+                                    <div className="text-[9px] mt-0.5">满{c.threshold}</div>
+                                  </>
+                                )}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-xs font-semibold text-ink-800">{c.name}</div>
+                                <div className="text-[10px] text-ink-400 mt-0.5">
+                                  有效期至 {new Date(c.expireAt).toLocaleDateString()}
+                                </div>
+                              </div>
+                              <div className={cn(
+                                'w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0',
+                                active ? 'border-accent-500 bg-accent-500' : 'border-ink-200'
+                              )}>
+                                {active && <Check size={10} className="text-white" />}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-1.5 text-sm">
                 <div className="flex justify-between text-ink-500">
                   <span>商品小计</span>
-                  <span>¥{cart.totalAmount().toFixed(2)}</span>
+                  <span>¥{cartTotal.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-success-600">
-                  <span>会员优惠</span>
-                  <span>-¥{(cart.totalAmount() * 0).toFixed(2)}</span>
-                </div>
+                {discountAmount > 0 && (
+                  <div className="flex justify-between text-success-600">
+                    <span>{selectedCoupon?.name ?? '会员优惠'}</span>
+                    <span>-¥{discountAmount.toFixed(2)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-2 border-t border-ink-100 text-ink-900 font-bold text-lg">
                   <span>应付金额</span>
-                  <span className="font-display text-accent-600">¥{cart.totalAmount().toFixed(2)}</span>
+                  <span className="font-display text-accent-600">¥{finalAmount.toFixed(2)}</span>
                 </div>
               </div>
               <button
@@ -471,6 +716,7 @@ export default function Ordering() {
               >
                 <Check size={18} />
                 确认下单（{cart.totalQty()}件）
+                {discountAmount > 0 && <span className="text-xs font-normal ml-1">已优惠¥{discountAmount}</span>}
               </button>
             </div>
           </div>

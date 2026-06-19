@@ -5,12 +5,14 @@ import { MEMBERS } from '@/mock/data';
 
 interface CouponRecord {
   id: string;
+  type: 'issue' | 'redeem';
   memberName: string;
   couponName: string;
   couponType: 'amount' | 'discount';
   couponValue: number;
   threshold: number;
   triggerType: string;
+  orderNo?: string;
   createdAt: number;
 }
 
@@ -20,6 +22,8 @@ interface MemberState {
   getMember: (id: string) => Member | undefined;
   sendCoupon: (memberId: string, coupon: Omit<Coupon, 'id' | 'isUsed'>, triggerType: string) => boolean;
   batchTrigger: () => { count: number; records: CouponRecord[] };
+  useCoupon: (memberId: string, couponId: string, orderNo: string) => Coupon | null;
+  getAvailableCoupons: (memberId: string, totalAmount: number) => Coupon[];
 }
 
 let couponCounter = 9000;
@@ -53,6 +57,7 @@ export const useMemberStore = create<MemberState>()(
         );
         const record: CouponRecord = {
           id: `r_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'issue',
           memberName: member.name,
           couponName: coupon.name,
           couponType: coupon.type,
@@ -89,6 +94,7 @@ export const useMemberStore = create<MemberState>()(
             const c: Coupon = { id: genCouponId(), ...coupon, isUsed: false };
             records.push({
               id: `r_${Date.now()}_${m.id}`,
+              type: 'issue',
               memberName: m.name,
               couponName: coupon.name,
               couponType: coupon.type,
@@ -106,6 +112,41 @@ export const useMemberStore = create<MemberState>()(
           couponRecords: [...records, ...get().couponRecords],
         });
         return { count: records.length, records };
+      },
+
+      useCoupon: (memberId, couponId, orderNo) => {
+        const { members, couponRecords } = get();
+        const member = members.find(m => m.id === memberId);
+        const coupon = member?.coupons.find(c => c.id === couponId);
+        if (!member || !coupon || coupon.isUsed) return null;
+        const updatedMembers = members.map(m =>
+          m.id === memberId
+            ? { ...m, coupons: m.coupons.map(c => c.id === couponId ? { ...c, isUsed: true } : c) }
+            : m
+        );
+        const record: CouponRecord = {
+          id: `rd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: 'redeem',
+          memberName: member.name,
+          couponName: coupon.name,
+          couponType: coupon.type,
+          couponValue: coupon.value,
+          threshold: coupon.threshold,
+          triggerType: orderNo || '线下核销',
+          orderNo,
+          createdAt: Date.now(),
+        };
+        set({
+          members: updatedMembers,
+          couponRecords: [record, ...couponRecords],
+        });
+        return coupon;
+      },
+
+      getAvailableCoupons: (memberId, totalAmount) => {
+        const member = get().members.find(m => m.id === memberId);
+        if (!member) return [];
+        return member.coupons.filter(c => !c.isUsed && c.expireAt > Date.now() && totalAmount >= c.threshold);
       },
     }),
     { name: 'rh-member-store' }

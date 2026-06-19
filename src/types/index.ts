@@ -62,6 +62,12 @@ export interface Order {
   createdAt: number;
   shouldServeAt: number;
   priority: number;
+  statusTimeline?: Partial<Record<OrderStatus, number>>;
+  servedAt?: number;
+  usedCouponId?: string;
+  usedCouponName?: string;
+  discountAmount?: number;
+  finalAmount?: number;
 }
 
 export type MemberLevel = 'bronze' | 'silver' | 'gold' | 'platinum';
@@ -126,18 +132,37 @@ export interface TraceNode {
   note?: string;
 }
 
+export interface QaItem {
+  name: string;
+  pass: boolean;
+}
+
+export interface QaReport {
+  status: 'pass' | 'fail' | 'pending';
+  score: number;
+  items: QaItem[];
+}
+
 export interface TraceBatch {
   id: string;
   batchNo: string;
-  ingredientName: string;
-  supplierId: string;
-  supplierName: string;
-  productionDate: string;
-  expireDate: string;
-  qaReport: string;
+  ingredientName?: string;
+  skuName?: string;
+  skuIds?: string[];
+  supplierId?: string;
+  supplierName?: string;
+  supplier?: string;
+  productionDate?: string | number;
+  expireDate?: string;
+  qaReport?: string | QaReport;
   status: BatchStatus;
-  affectedStores: string[];
-  traceChain: TraceNode[];
+  affectedStores?: string[];
+  receivedStores?: [string, string][];
+  traceChain?: TraceNode[];
+  timeline?: TraceNode[];
+  totalQty?: number;
+  purchaseOrderId?: string;
+  lockReason?: string;
 }
 
 export interface KpiOverview {

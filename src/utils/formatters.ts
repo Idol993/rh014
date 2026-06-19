@@ -104,10 +104,10 @@ export function randomBetween(min: number, max: number): number {
 }
 
 export const PERMISSION_MAP: Record<Role, string[]> = {
-  waiter:   ['/login', '/ordering', '/kds'],
-  chef:     ['/login', '/kds'],
-  manager:  ['/login', '/dashboard', '/ordering', '/kds', '/members', '/supply', '/trace', '/finance'],
-  director: ['/login', '/dashboard', '/ordering', '/kds', '/members', '/supply', '/trace', '/finance', '/settings'],
+  waiter:   ['/login', '/ordering', '/kds', '/orders'],
+  chef:     ['/login', '/kds', '/orders'],
+  manager:  ['/login', '/dashboard', '/ordering', '/orders', '/kds', '/members', '/supply', '/trace', '/finance'],
+  director: ['/login', '/dashboard', '/ordering', '/orders', '/kds', '/members', '/supply', '/trace', '/finance', '/settings'],
 };
 
 export function hasPermission(role: Role, path: string): boolean {

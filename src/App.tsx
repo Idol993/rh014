@@ -4,6 +4,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
 import Ordering from "@/pages/Ordering";
+import Orders from "@/pages/Orders";
 import KDS from "@/pages/KDS";
 import Members from "@/pages/Members";
 import Supply from "@/pages/Supply";
@@ -20,6 +21,7 @@ export default function App() {
           <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/ordering" element={<Ordering />} />
+          <Route path="/orders" element={<Orders />} />
           <Route path="/kds" element={<KDS />} />
           <Route path="/members" element={<Members />} />
           <Route path="/supply" element={<Supply />} />

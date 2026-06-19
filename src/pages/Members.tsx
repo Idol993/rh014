@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  Users, Gift, TrendingUp, Search, Filter, Tag, Crown, Coins, Bell, Calendar, ChevronRight, Sparkles, Target, Send, Ticket, RefreshCw,
+  Users, Gift, TrendingUp, Search, Filter, Tag, Crown, Coins, Bell, Calendar, ChevronRight, Sparkles, Target, Send, Ticket, RefreshCw, Check,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line,
@@ -336,18 +336,29 @@ export default function Members() {
           </div>
 
           <div className="p-5 border-t border-ink-100 dark:border-ink-800">
-            <h4 className="font-semibold text-ink-800 text-sm mb-3 flex items-center gap-1.5"><Tag size={14} className="text-accent-500" /> 最近领券记录</h4>
+            <h4 className="font-semibold text-ink-800 text-sm mb-3 flex items-center gap-1.5"><Tag size={14} className="text-accent-500" /> 最近券记录</h4>
             <div className="space-y-2.5">
               {couponRecords.length === 0 ? (
-                <div className="py-4 text-center text-xs text-ink-400">暂无领券记录</div>
+                <div className="py-4 text-center text-xs text-ink-400">暂无券记录</div>
               ) : (
-                couponRecords.slice(0, 8).map((r, i) => (
-                  <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl p-2.5 bg-ink-50/60 hover:bg-ink-50 transition-colors text-xs animate-fade-in-up" style={{ animationDelay: `${i * 30}ms` }}>
+                couponRecords.slice(0, 10).map((r, i) => (
+                  <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl p-2.5 bg-ink-50/60 hover:bg-ink-50 transition-colors text-xs animate-fade-in-up" style={{ animationDelay: `${i * 20}ms` }}>
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs shadow-sm">👤</span>
+                      <span className={cn(
+                        'w-7 h-7 rounded-full flex items-center justify-center text-xs shadow-sm shrink-0',
+                        r.type === 'issue' ? 'bg-accent-50 text-accent-600' : 'bg-success-50 text-success-600'
+                      )}>
+                        {r.type === 'issue' ? <Gift size={13} /> : <Check size={13} />}
+                      </span>
                       <div className="min-w-0">
-                        <div className="font-medium text-ink-800 truncate">{r.memberName} · <span className="text-accent-600">{r.couponName}</span></div>
-                        <div className="text-[10px] text-ink-400 mt-0.5">{r.triggerType}</div>
+                        <div className="font-medium text-ink-800 truncate">
+                          {r.type === 'issue' ? '发放' : '核销'} · {r.memberName}
+                          <span className="text-accent-600 ml-1">「{r.couponName}」</span>
+                        </div>
+                        <div className="text-[10px] text-ink-400 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                          <span>{r.triggerType}</span>
+                          {r.orderNo && <span className="chip-info inline-flex !text-[9px] !py-0 !px-1.5">订单 {r.orderNo}</span>}
+                        </div>
                       </div>
                     </div>
                     <span className="text-[10px] text-ink-400 shrink-0">{formatAgo(r.createdAt)}</span>
@@ -392,33 +403,46 @@ export default function Members() {
               </div>
               <div>
                 <div className="text-sm font-semibold text-ink-800 mb-2 flex items-center justify-between">
-                  <span>可用券 <span className="text-xs text-ink-400 font-normal ml-1">({selected.coupons.length})</span></span>
-                  <button className="text-xs text-accent-500 flex items-center gap-1"><Gift size={12} /> 发放新券</button>
+                  <span>可用券 <span className="text-xs text-ink-400 font-normal ml-1">({selected.coupons.filter(c => !c.isUsed).length})</span></span>
+                  <span className="text-xs text-ink-400">已用 {selected.coupons.filter(c => c.isUsed).length} 张</span>
                 </div>
-                <div className="space-y-2">
-                  {selected.coupons.map(c => (
-                    <div key={c.id} className="flex items-center gap-3 rounded-xl p-3 bg-gradient-to-r from-accent-50 via-brand-50/60 to-white border border-accent-100/70">
-                      <div className="w-16 text-center shrink-0">
-                        {c.type === 'amount' ? (
-                          <>
-                            <div className="text-accent-600 font-display text-2xl font-bold leading-none">¥{c.value}</div>
-                            <div className="text-[10px] text-accent-500 mt-0.5">{c.threshold > 0 ? `满${c.threshold}可用` : '无门槛'}</div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="text-accent-600 font-display text-2xl font-bold leading-none">{c.value * 10}折</div>
-                            <div className="text-[10px] text-accent-500 mt-0.5">满{c.threshold}可用</div>
-                          </>
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {selected.coupons.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-ink-400">暂无优惠券</div>
+                  ) : (
+                    selected.coupons.map(c => (
+                      <div key={c.id} className={cn(
+                        'flex items-center gap-3 rounded-xl p-3 border relative overflow-hidden',
+                        c.isUsed
+                          ? 'bg-ink-50 border-ink-100 opacity-60'
+                          : 'bg-gradient-to-r from-accent-50 via-brand-50/60 to-white border-accent-100/70'
+                      )}>
+                        {c.isUsed && (
+                          <div className="absolute right-3 top-1/2 -translate-y-1/2 rotate-12 px-2 py-0.5 rounded border border-ink-300 text-ink-400 text-[10px] font-bold tracking-wider">
+                            已核销
+                          </div>
                         )}
+                        <div className="w-16 text-center shrink-0">
+                          {c.type === 'amount' ? (
+                            <>
+                              <div className={cn('font-display text-2xl font-bold leading-none', c.isUsed ? 'text-ink-400' : 'text-accent-600')}>¥{c.value}</div>
+                              <div className={cn('text-[10px] mt-0.5', c.isUsed ? 'text-ink-300' : 'text-accent-500')}>{c.threshold > 0 ? `满${c.threshold}可用` : '无门槛'}</div>
+                            </>
+                          ) : (
+                            <>
+                              <div className={cn('font-display text-2xl font-bold leading-none', c.isUsed ? 'text-ink-400' : 'text-accent-600')}>{c.value * 10}折</div>
+                              <div className={cn('text-[10px] mt-0.5', c.isUsed ? 'text-ink-300' : 'text-accent-500')}>满{c.threshold}可用</div>
+                            </>
+                          )}
+                        </div>
+                        <div className={cn('w-px h-10 border-l border-dashed', c.isUsed ? 'border-ink-200' : 'border-accent-300')} />
+                        <div className="flex-1 min-w-0 pr-14">
+                          <div className={cn('font-semibold text-sm', c.isUsed ? 'text-ink-400' : 'text-ink-800')}>{c.name}</div>
+                          <div className="text-[11px] text-ink-500 mt-0.5">有效期至 {new Date(c.expireAt).toLocaleDateString()}</div>
+                        </div>
                       </div>
-                      <div className="w-px h-10 border-l border-dashed border-accent-300" />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-semibold text-ink-800 text-sm">{c.name}</div>
-                        <div className="text-[11px] text-ink-500 mt-0.5">有效期至 {new Date(c.expireAt).toLocaleDateString()}</div>
-                      </div>
-                      <ChevronRight size={16} className="text-ink-300" />
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             </div>

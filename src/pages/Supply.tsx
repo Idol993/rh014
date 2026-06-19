@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
 import {
-  Truck, Package, Factory, Warehouse, Refrigerator, Send, CheckCircle2, ArrowRight, TrendingUp, Clock, AlertTriangle, ChefHat, MapPin, Thermometer, ScanLine, Plus, Minus, Sparkles, FileText,
+  Truck, Package, Factory, Warehouse, Refrigerator, Send, CheckCircle2, ArrowRight, TrendingUp, Clock, AlertTriangle, ChefHat, MapPin, Thermometer, ScanLine, Plus, Minus, Sparkles, FileText, Archive, Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/authStore';
+import { useInventoryStore } from '@/store/inventoryStore';
 import { buildPurchaseOrders, STORES } from '@/mock/data';
 import { purchaseStatusMap, formatCurrency, formatAgo, formatDateTime } from '@/utils/formatters';
 import type { PurchaseOrder, PurchaseStatus } from '@/types';
 import { pushToast } from '@/components/Topbar';
+import { useTraceStore } from '@/store/traceStore';
 
 const STEPS: { key: PurchaseStatus; label: string; icon: React.ComponentType<any> }[] = [
   { key: 'draft', label: '待审核', icon: FileText },
@@ -17,13 +19,23 @@ const STEPS: { key: PurchaseStatus; label: string; icon: React.ComponentType<any
   { key: 'received', label: '已收货', icon: Warehouse },
 ];
 
+let batchCounter = 200;
+function genBatchNo() {
+  batchCounter += 1;
+  return `B${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}${String(batchCounter).padStart(4, '0')}`;
+}
+
 export default function Supply() {
   const { user } = useAuthStore();
   const storeId = user?.storeId ?? 's01';
   const storeName = user?.storeName ?? STORES[0].name;
-  const [activeTab, setActiveTab] = useState<'suggest' | 'orders' | 'kitchen' | 'logistics'>('suggest');
+  const [activeTab, setActiveTab] = useState<'suggest' | 'orders' | 'kitchen' | 'logistics' | 'inventory'>('suggest');
   const [orders, setOrders] = useState<PurchaseOrder[]>(() => buildPurchaseOrders(storeId, storeName));
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [invKw, setInvKw] = useState('');
+  const receiveStock = useInventoryStore(s => s.receiveStock);
+  const inventory = useInventoryStore(s => s.getInventory(storeId));
+  const addTraceBatch = useTraceStore(s => s.addBatch);
 
   const draftOrder = orders.find(o => o.status === 'draft');
   const selectedOrder = useMemo(
@@ -32,34 +44,64 @@ export default function Supply() {
   );
 
   const kpi = useMemo(() => {
-    const pending = orders.filter(o => o.status !== 'received').length;
+    const nonDraft = orders.filter(o => o.status !== 'draft');
+    const items = nonDraft.reduce((s, o) => s + o.items.length, 0);
+    const pending = orders.filter(o => ['draft', 'submitted', 'producing', 'shipping'].includes(o.status)).length;
     const cost = orders.reduce((s, o) => s + o.totalCost, 0);
-    return { pending, cost, accuracy: 92.6, items: orders.reduce((s, o) => s + o.items.length, 0) };
+    return { items, pending, accuracy: 94, cost };
   }, [orders]);
-
-  const updateQty = (poId: string, skuId: string, delta: number) => {
-    setOrders(list => list.map(o => {
-      if (o.id !== poId) return o;
-      const items = o.items.map(it => it.skuId === skuId ? {
-        ...it,
-        actualQty: Math.max(0, Math.round((it.actualQty + delta) * 10) / 10),
-      } : it);
-      const totalCost = o.status === 'draft'
-        ? Math.round(items.reduce((s, it) => s + (it.actualQty > 0 ? it.actualQty : it.suggestedQty) * it.cost, 0))
-        : o.totalCost;
-      return { ...o, items, totalCost };
-    }));
-  };
 
   const submitPO = (id: string) => {
     setOrders(list => list.map(o => o.id === id ? { ...o, status: 'submitted', submittedAt: Date.now() } : o));
-    pushToast({ type: 'success', title: '✅ 采购单已提交', desc: `已发送至中央厨房，预计 45 分钟内响应` });
-    setActiveTab('orders');
+    pushToast({
+      type: 'success',
+      title: '📤 采购单已提交',
+      desc: '中央厨房已收到要货申请，预计 30 分钟内排产',
+    });
+  };
+
+  const updateQty = (orderId: string, skuId: string, delta: number) => {
+    setOrders(list => list.map(o => {
+      if (o.id !== orderId) return o;
+      const newItems = o.items.map(it => {
+        if (it.skuId !== skuId) return it;
+        const base = it.actualQty > 0 ? it.actualQty : it.suggestedQty;
+        const newQty = Math.max(0, Math.round((base + delta) * 10) / 10);
+        return { ...it, actualQty: newQty };
+      });
+      const newTotal = newItems.reduce((s, it) => s + (it.actualQty > 0 ? it.actualQty : it.suggestedQty) * it.cost, 0);
+      return { ...o, items: newItems, totalCost: Math.round(newTotal) };
+    }));
   };
 
   const confirmReceived = (id: string) => {
-    setOrders(list => list.map(o => o.id === id ? { ...o, status: 'received' } : o));
-    pushToast({ type: 'success', title: '📦 已确认收货', desc: '库存已自动更新，成本已录入财务系统' });
+    const order = orders.find(o => o.id === id);
+    if (!order) return;
+    const batchNo = genBatchNo();
+    const received = order.items.map(it => ({
+      skuId: it.skuId,
+      skuName: it.skuName,
+      unit: it.unit,
+      qty: it.actualQty > 0 ? it.actualQty : it.suggestedQty,
+      batchNo,
+    }));
+    receiveStock(storeId, order.id, received);
+    addTraceBatch({
+      batchNo,
+      skuName: received.map(r => r.skuName).slice(0, 3).join('、') + (received.length > 3 ? `等${received.length}项` : ''),
+      skuIds: received.map(r => r.skuId),
+      supplier: '中央厨房·锦园食品加工中心',
+      productionDate: Date.now() - 3600 * 1000 * 24,
+      receivedStores: [storeId, storeName],
+      purchaseOrderId: order.id,
+      totalQty: received.reduce((s, r) => s + r.qty, 0),
+    });
+    setOrders(list => list.map(o => o.id === id ? { ...o, status: 'received', receivedAt: Date.now() } : o));
+    pushToast({
+      type: 'success',
+      title: '📦 已确认收货',
+      desc: `批次 ${batchNo} · ${received.length}项SKU已入库，溯源链已生成`,
+    });
   };
 
   return (
@@ -70,6 +112,7 @@ export default function Supply() {
           { k: 'orders', label: '采购单管理', icon: FileText, badge: `${orders.filter(o => o.status !== 'draft').length}单` },
           { k: 'kitchen', label: '中央厨房', icon: Factory },
           { k: 'logistics', label: '冷链调度', icon: Truck },
+          { k: 'inventory', label: '门店库存', icon: Archive, badge: `${inventory.filter(i => i.stock <= i.minStock).length}预警` },
         ].map((t, i) => (
           <button
             key={t.k}
@@ -466,6 +509,137 @@ export default function Supply() {
                   <div className="text-xs text-ink-500 mt-0.5">AI共优化 <b className="text-success-600">28</b> 条线路，节省冷链费用 <b className="text-accent-600">¥36,480</b></div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'inventory' && (
+        <div className="space-y-4 animate-fade-in-up">
+          <div className="grid grid-cols-4 gap-3">
+            <div className="card p-4">
+              <div className="text-[11px] text-ink-500 mb-1">SKU 总数</div>
+              <div className="font-display text-xl font-bold text-ink-800">{inventory.length}</div>
+            </div>
+            <div className="card p-4">
+              <div className="text-[11px] text-ink-500 mb-1">库存总值</div>
+              <div className="font-display text-xl font-bold text-accent-600">
+                {formatCurrency(Math.round(inventory.reduce((s, i) => s + i.stock * 12, 0)))}
+              </div>
+            </div>
+            <div className="card p-4">
+              <div className="text-[11px] text-ink-500 mb-1">安全库存</div>
+              <div className="font-display text-xl font-bold text-success-600">
+                {inventory.filter(i => i.stock > i.minStock).length}
+              </div>
+            </div>
+            <div className="card p-4 border-l-4 border-l-danger-500">
+              <div className="text-[11px] text-danger-500 mb-1 flex items-center gap-1">
+                <AlertTriangle size={11} /> 库存预警
+              </div>
+              <div className="font-display text-xl font-bold text-danger-600">
+                {inventory.filter(i => i.stock <= i.minStock).length}
+              </div>
+            </div>
+          </div>
+
+          <div className="card overflow-hidden">
+            <div className="p-4 flex flex-wrap gap-3 items-center justify-between border-b border-ink-100 dark:border-ink-800">
+              <div>
+                <h3 className="font-semibold text-ink-800 flex items-center gap-2"><Archive size={16} className="text-brand-500" /> 当前门店库存</h3>
+                <p className="text-xs text-ink-400 mt-0.5">收货后自动入库 · 低于安全库存自动触发预警</p>
+              </div>
+              <div className="relative">
+                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-400" />
+                <input value={invKw} onChange={e => setInvKw(e.target.value)} placeholder="搜索食材/SKU" className="input !py-2 !w-56 pl-8 !text-sm" />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-ink-50/80 sticky top-0">
+                  <tr className="text-[11px] uppercase tracking-wider text-ink-500">
+                    <th className="text-left px-4 py-2.5 font-medium">食材</th>
+                    <th className="text-left px-3 py-2.5 font-medium">分类</th>
+                    <th className="text-right px-3 py-2.5 font-medium">当前库存</th>
+                    <th className="text-right px-3 py-2.5 font-medium">安全库存</th>
+                    <th className="text-right px-3 py-2.5 font-medium">库存水位</th>
+                    <th className="text-left px-3 py-2.5 font-medium">状态</th>
+                    <th className="text-left px-4 py-2.5 font-medium">最近入库</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {inventory
+                    .filter(i => !invKw.trim() || i.skuName.toLowerCase().includes(invKw.trim().toLowerCase()))
+                    .sort((a, b) => (a.stock / a.maxStock) - (b.stock / b.maxStock))
+                    .map((it, i) => {
+                      const ratio = Math.min(1, it.stock / Math.max(1, it.maxStock));
+                      const warn = it.stock <= it.minStock;
+                      const low = !warn && it.stock <= it.minStock * 1.5;
+                      return (
+                        <tr key={it.skuId} className={cn(
+                          'border-t border-ink-100 dark:border-ink-800 transition-colors',
+                          warn && 'bg-danger-50/40 hover:bg-danger-50/60'
+                        )}>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-8 h-8 rounded-lg bg-ink-50 flex items-center justify-center text-base">
+                                {['🥩', '🥗', '🌾', '🍋', '🥚', '🧀', '🫐', '🍞', '🌶️', '🥕', '🧄', '🍄'][i % 12]}
+                              </div>
+                              <div>
+                                <div className="font-semibold text-ink-800 text-sm">{it.skuName}</div>
+                                <div className="text-[10px] text-ink-400 mt-0.5 font-mono">{it.skuId.toUpperCase()}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <span className="chip-info !text-[10px]">{it.category}</span>
+                          </td>
+                          <td className="px-3 py-3 text-right">
+                            <span className={cn('font-mono font-bold text-sm', warn ? 'text-danger-600' : low ? 'text-warning-600' : 'text-ink-800')}>
+                              {it.stock} {it.unit}
+                            </span>
+                          </td>
+                          <td className="px-3 py-3 text-right text-ink-500 font-mono text-sm">{it.minStock} {it.unit}</td>
+                          <td className="px-3 py-3">
+                            <div className="flex items-center gap-2 justify-end">
+                              <div className="w-24 h-2 bg-ink-100 rounded-full overflow-hidden">
+                                <div className={cn(
+                                  'h-full rounded-full transition-all',
+                                  warn ? 'bg-danger-500' : low ? 'bg-warning-500' : 'bg-success-500'
+                                )} style={{ width: `${Math.max(5, ratio * 100)}%` }} />
+                              </div>
+                              <span className="text-[10px] text-ink-500 font-mono w-10 text-right">{Math.round(ratio * 100)}%</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            {warn ? (
+                              <span className="chip-danger !text-[10px] inline-flex items-center gap-1">
+                                <AlertTriangle size={10} /> 低于安全线
+                              </span>
+                            ) : low ? (
+                              <span className="chip-warning !text-[10px]">即将预警</span>
+                            ) : (
+                              <span className="chip-success !text-[10px]">正常</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="text-xs text-ink-500">
+                              {it.purchaseOrderId ? (
+                                <>
+                                  <div className="text-[11px] text-ink-600 font-mono">{it.purchaseOrderId.toUpperCase()}</div>
+                                  {it.batchNo && <div className="text-[10px] text-brand-500">批次 {it.batchNo}</div>}
+                                  <div className="text-[10px] text-ink-400 mt-0.5">{formatAgo(it.lastUpdated)}</div>
+                                </>
+                              ) : (
+                                <span className="text-[11px] text-ink-400">{formatAgo(it.lastUpdated)}</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

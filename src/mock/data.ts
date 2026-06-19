@@ -139,7 +139,7 @@ export const MEMBERS: Member[] = Array.from({ length: 48 }, (_, i) => {
   };
 });
 
-const SKUS = [
+export const SKUS = [
   { id: 'sku01', name: '精品五花肉', unit: 'kg', cost: 38 },
   { id: 'sku02', name: '澳洲牛柳', unit: 'kg', cost: 128 },
   { id: 'sku03', name: '关东辽参(60头)', unit: 'kg', cost: 880 },
@@ -171,7 +171,7 @@ export function buildPurchaseOrders(storeId: string, storeName: string): Purchas
         unit: s.unit,
         suggestedQty: Math.round(avg * (0.9 + ((seed + i) % 40) / 100) * 10) / 10,
         historyAvgQty: avg,
-        actualQty: st === 'draft' ? 0 : Math.round(avg * (0.95 + ((seed + idx) % 30) / 200) * 10) / 10,
+        actualQty: Math.round(avg * (0.95 + ((seed + idx) % 30) / 200) * 10) / 10,
         cost: s.cost,
       };
     });

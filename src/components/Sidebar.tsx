@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  LayoutDashboard, UtensilsCrossed, ChefHat, Users, Truck, ShieldCheck, ReceiptText, Settings, LogOut, Store,
+  LayoutDashboard, UtensilsCrossed, ClipboardList, ChefHat, Users, Truck, ShieldCheck, ReceiptText, Settings, LogOut, Store,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/store/authStore';
@@ -9,6 +9,7 @@ import { roleLabelMap } from '@/utils/formatters';
 const NAV = [
   { to: '/dashboard', icon: LayoutDashboard, label: '老板驾驶舱', roles: ['manager', 'director'] },
   { to: '/ordering',  icon: UtensilsCrossed,  label: '扫码点餐',   roles: ['waiter', 'manager', 'director'] },
+  { to: '/orders',    icon: ClipboardList,    label: '订单流水',   roles: ['waiter', 'chef', 'manager', 'director'] },
   { to: '/kds',       icon: ChefHat,          label: '后厨KDS',    roles: ['chef', 'manager', 'director', 'waiter'] },
   { to: '/members',   icon: Users,            label: '会员中心',   roles: ['manager', 'director'] },
   { to: '/supply',    icon: Truck,            label: '供应链',     roles: ['manager', 'director'] },

@@ -35,8 +35,11 @@ export const useOrderStore = create<OrderState>((set, get) => ({
 
   updateStatus: (storeId, orderId, status) => {
     const { ordersMap } = get();
+    const now = Date.now();
     const orders = (ordersMap[storeId] || []).map(o =>
-      o.id === orderId ? { ...o, status } : o
+      o.id === orderId
+        ? { ...o, status, statusTimeline: { ...(o.statusTimeline || { [o.status]: o.createdAt }), [status]: now } }
+        : o
     );
     set({ ordersMap: { ...ordersMap, [storeId]: orders } });
   },
@@ -46,7 +49,13 @@ export const useOrderStore = create<OrderState>((set, get) => ({
     const orders = ordersMap[storeId] || [];
     const order = orders.find(o => o.id === orderId);
     if (!order) return { ok: false };
-    const next = orders.map(o => (o.id === orderId ? { ...o, status: 'served' as OrderStatus } : o));
+    const now = Date.now();
+    const next = orders.map(o => (o.id === orderId ? {
+      ...o,
+      status: 'served' as OrderStatus,
+      servedAt: now,
+      statusTimeline: { ...(o.statusTimeline || { [o.status]: o.createdAt }), served: now },
+    } : o));
     set({
       ordersMap: { ...ordersMap, [storeId]: next },
       lastServed: {
@@ -77,6 +86,8 @@ export const useOrderStore = create<OrderState>((set, get) => ({
       createdAt: now,
       shouldServeAt: now + maxCook * 60 * 1000,
       priority: 99,
+      statusTimeline: { pending: now },
+      finalAmount: data.totalAmount,
     };
     set({
       ordersMap: { ...ordersMap, [storeId]: [newOrder, ...existing] },

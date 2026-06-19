@@ -1,54 +1,95 @@
 import { useMemo, useState } from 'react';
 import {
-  ShieldCheck, Search, Lock, Unlock, AlertTriangle, Factory, Truck, Store as StoreIcon, Package, FileCheck, Clock, CheckCircle2, AlertCircle, XCircle, MapPin, User, Thermometer, ChevronRight, ScanLine, RefreshCw,
+  ShieldCheck, Search, Lock, Unlock, AlertTriangle, Factory, Truck, Store as StoreIcon, Package, FileCheck, Clock, CheckCircle2, AlertCircle, XCircle, MapPin, User, Thermometer, ChevronRight, ScanLine, RefreshCw, FileText,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell,
 } from 'recharts';
 import { cn } from '@/lib/utils';
-import { TRACE_BATCHES, STORES } from '@/mock/data';
+import { useTraceStore } from '@/store/traceStore';
+import { STORES } from '@/mock/data';
 import { batchStatusMap, traceStageMap, formatDateTime } from '@/utils/formatters';
 import type { TraceBatch, TraceStage } from '@/types';
 import { pushToast } from '@/components/Topbar';
 
 const PIE_COLORS = ['#10B981', '#EF4444', '#F59E0B'];
 
+function getBatchName(b: TraceBatch): string {
+  return b.skuName || b.ingredientName || '未知食材';
+}
+
+function getSupplierName(b: TraceBatch): string {
+  return b.supplier || b.supplierName || '未知供应商';
+}
+
+function getTimeline(b: TraceBatch): { stage: TraceStage; ts: number; operator: string; location: string; note?: string; temp?: number }[] {
+  const tl = b.timeline || b.traceChain || [];
+  return tl.map(t => ({
+    stage: t.stage,
+    ts: t.timestamp,
+    operator: t.operator,
+    location: t.location,
+    note: t.note,
+    temp: t.temperature,
+  }));
+}
+
+function getAffectedStoreNames(b: TraceBatch): string[] {
+  if (b.receivedStores && b.receivedStores.length > 0) {
+    return b.receivedStores.map(([, name]) => name);
+  }
+  if (b.affectedStores) {
+    return b.affectedStores.map(id => STORES.find(s => s.id === id)?.city || id);
+  }
+  return [];
+}
+
 export default function Trace() {
-  const [batches, setBatches] = useState<TraceBatch[]>(TRACE_BATCHES);
+  const batches = useTraceStore(s => s.batches);
+  const lockBatch = useTraceStore(s => s.lockBatch);
+  const unlockBatch = useTraceStore(s => s.unlockBatch);
+  const searchBatches = useTraceStore(s => s.searchBatches);
   const [kw, setKw] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'normal' | 'locked'>('all');
   const [selected, setSelected] = useState<TraceBatch | null>(null);
 
   const data = useMemo(() => {
-    let list = batches;
-    if (kw.trim()) {
-      const k = kw.trim();
-      list = list.filter(b => b.batchNo.includes(k) || b.ingredientName.includes(k) || b.supplierName.includes(k));
-    }
+    let list = kw.trim() ? searchBatches(kw) : batches;
     if (statusFilter !== 'all') list = list.filter(b => b.status === statusFilter);
-    return list;
-  }, [batches, kw, statusFilter]);
+    return [...list].sort((a, b) => {
+      const at = typeof a.productionDate === 'number' ? a.productionDate : 0;
+      const bt = typeof b.productionDate === 'number' ? b.productionDate : 0;
+      return bt - at;
+    });
+  }, [batches, kw, statusFilter, searchBatches]);
 
   const kpi = useMemo(() => {
     const total = batches.length;
     const locked = batches.filter(b => b.status === 'locked').length;
-    const affected = new Set(batches.filter(b => b.status === 'locked').flatMap(b => b.affectedStores)).size;
+    const affected = new Set(
+      batches.filter(b => b.status === 'locked').flatMap(b => getAffectedStoreNames(b))
+    ).size;
     return { total, locked, normal: total - locked, affected };
   }, [batches]);
 
   const toggleLock = (id: string) => {
-    setBatches(list => list.map(b => {
-      if (b.id !== id) return b;
-      const nextStatus = b.status === 'locked' ? 'normal' : 'locked';
+    const batch = batches.find(b => b.id === id);
+    if (!batch) return;
+    if (batch.status === 'locked') {
+      unlockBatch(id);
       pushToast({
-        type: nextStatus === 'locked' ? 'warn' : 'success',
-        title: nextStatus === 'locked' ? '🔒 已一键锁定批次' : '🔓 已解除锁定',
-        desc: nextStatus === 'locked'
-          ? `${b.ingredientName} - ${b.affectedStores.length}家门店库存已冻结`
-          : `${b.ingredientName} - 库存已恢复正常`,
+        type: 'success',
+        title: '🔓 已解除锁定',
+        desc: `${getBatchName(batch)} - 库存已恢复正常`,
       });
-      return { ...b, status: nextStatus };
-    }));
+    } else {
+      lockBatch(id, '食品安全紧急处置');
+      pushToast({
+        type: 'warn',
+        title: '🔒 已一键锁定批次',
+        desc: `${getBatchName(batch)} - ${getAffectedStoreNames(batch).length}家门店库存已冻结`,
+      });
+    }
   };
 
   const pieData = [
@@ -148,8 +189,8 @@ export default function Trace() {
               <input
                 value={kw}
                 onChange={e => setKw(e.target.value)}
-                placeholder="批次号/食材/供应商"
-                className="input !py-2 !w-56 pl-8"
+                placeholder="采购单号 / 食材名 / 批次号 / 供应商"
+                className="input !py-2 !w-72 pl-8"
               />
             </div>
             <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)} className="input !py-2 !w-32">
@@ -177,6 +218,16 @@ export default function Trace() {
             <tbody>
               {data.map((b, i) => {
                 const meta = batchStatusMap[b.status];
+                const affected = getAffectedStoreNames(b);
+                const prodDateStr = typeof b.productionDate === 'number'
+                  ? formatDateTime(b.productionDate).split(' ')[0]
+                  : b.productionDate || '-';
+                const expireStr = b.expireDate || (typeof b.productionDate === 'number'
+                  ? formatDateTime(b.productionDate + 9 * 86400 * 1000).split(' ')[0]
+                  : '-');
+                const qaPass = typeof b.qaReport === 'string'
+                  ? !b.qaReport.includes('⚠️')
+                  : (b.qaReport?.status === 'pass');
                 return (
                   <tr
                     key={b.id}
@@ -195,38 +246,58 @@ export default function Trace() {
                           {['🥩', '🌾', '🐟', '🥭', '🍋', '🍵'][i % 6]}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-ink-800 dark:text-ink-100">{b.ingredientName}</div>
+                          <div className="font-semibold text-ink-800 dark:text-ink-100 flex items-center gap-2">
+                            {getBatchName(b)}
+                            {b.purchaseOrderId && (
+                              <span className="chip-info !text-[10px] !py-0 inline-flex items-center gap-1">
+                                <FileText size={9} /> {b.purchaseOrderId.toUpperCase()}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] font-mono text-ink-400 mt-0.5">{b.batchNo}</div>
                         </div>
                       </div>
                     </td>
                     <td className="px-5 py-3.5">
-                      <div className="font-medium text-ink-700 dark:text-ink-200">{b.supplierName}</div>
-                      <div className="text-[11px] text-ink-400 mt-0.5">供应商编号: {b.supplierId.toUpperCase()}</div>
+                      <div className="font-medium text-ink-700 dark:text-ink-200">{getSupplierName(b)}</div>
+                      {b.supplierId && <div className="text-[11px] text-ink-400 mt-0.5">供应商编号: {b.supplierId.toUpperCase()}</div>}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-ink-600 dark:text-ink-300">
-                      <div>生产 <b>{b.productionDate}</b></div>
-                      <div className="mt-0.5">到期 <b className={Date.now() > new Date(b.expireDate).getTime() ? 'text-danger-600' : ''}>{b.expireDate}</b></div>
+                      <div>生产 <b>{prodDateStr}</b></div>
+                      <div className="mt-0.5">到期 <b className={
+                        Date.now() > new Date(String(expireStr)).getTime() ? 'text-danger-600' : ''
+                      }>{expireStr}</b></div>
                     </td>
                     <td className="px-5 py-3.5">
-                      {b.qaReport.includes('⚠️') ? (
-                        <span className="chip-danger flex items-center gap-1 w-fit">
-                          <AlertCircle size={11} /> 检测异常
-                        </span>
+                      {typeof b.qaReport === 'string' ? (
+                        b.qaReport.includes('⚠️') ? (
+                          <span className="chip-danger flex items-center gap-1 w-fit">
+                            <AlertCircle size={11} /> 检测异常
+                          </span>
+                        ) : (
+                          <span className="chip-success flex items-center gap-1 w-fit">
+                            <FileCheck size={11} /> 合格
+                          </span>
+                        )
                       ) : (
-                        <span className="chip-success flex items-center gap-1 w-fit">
-                          <FileCheck size={11} /> 合格
-                        </span>
+                        qaPass ? (
+                          <span className="chip-success flex items-center gap-1 w-fit">
+                            <FileCheck size={11} /> {b.qaReport?.score}分
+                          </span>
+                        ) : (
+                          <span className="chip-danger flex items-center gap-1 w-fit">
+                            <AlertCircle size={11} /> 异常
+                          </span>
+                        )
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-center">
                       <div className="inline-flex flex-wrap gap-1 justify-center max-w-[200px]">
-                        {b.affectedStores.slice(0, 5).map(sid => {
-                          const s = STORES.find(x => x.id === sid);
-                          return <span key={sid} className="chip-gray !py-0 !px-1.5 text-[10px]">{s?.city ?? '-'}</span>;
-                        })}
-                        {b.affectedStores.length > 5 && (
-                          <span className="chip-info !py-0 !px-1.5 text-[10px]">+{b.affectedStores.length - 5}</span>
+                        {affected.slice(0, 5).map(city => (
+                          <span key={city} className="chip-gray !py-0 !px-1.5 text-[10px]">{city}</span>
+                        ))}
+                        {affected.length > 5 && (
+                          <span className="chip-info !py-0 !px-1.5 text-[10px]">+{affected.length - 5}</span>
                         )}
                       </div>
                     </td>
@@ -272,12 +343,28 @@ export default function Trace() {
                   selected.status === 'locked' ? 'bg-danger-50 border-danger-200' : 'bg-white border-brand-200 shadow-sm'
                 )}>🥩</div>
                 <div className="flex-1 min-w-0">
-                  <h2 className="font-display text-2xl font-bold text-ink-900 dark:text-white">{selected.ingredientName}</h2>
+                  <h2 className="font-display text-2xl font-bold text-ink-900 dark:text-white flex items-center gap-2">
+                    {getBatchName(selected)}
+                    {selected.purchaseOrderId && (
+                      <span className="chip-info !text-[11px] inline-flex items-center gap-1">
+                        <FileText size={11} /> 采购单 {selected.purchaseOrderId.toUpperCase()}
+                      </span>
+                    )}
+                  </h2>
                   <div className="text-xs text-ink-500 mt-0.5 font-mono">批次号: {selected.batchNo}</div>
                   <div className="flex flex-wrap gap-3 mt-3 text-xs">
-                    <span className="inline-flex items-center gap-1 text-ink-500"><Factory size={12} /> {selected.supplierName}</span>
-                    <span className="inline-flex items-center gap-1 text-ink-500"><Clock size={12} /> 生产: {selected.productionDate}</span>
-                    <span className="inline-flex items-center gap-1 text-ink-500"><AlertTriangle size={12} /> 到期: {selected.expireDate}</span>
+                    <span className="inline-flex items-center gap-1 text-ink-500"><Factory size={12} /> {getSupplierName(selected)}</span>
+                    <span className="inline-flex items-center gap-1 text-ink-500"><Clock size={12} /> 生产: {
+                      typeof selected.productionDate === 'number'
+                        ? formatDateTime(selected.productionDate).split(' ')[0]
+                        : selected.productionDate
+                    }</span>
+                    {selected.expireDate && (
+                      <span className="inline-flex items-center gap-1 text-ink-500"><AlertTriangle size={12} /> 到期: {selected.expireDate}</span>
+                    )}
+                    {selected.totalQty !== undefined && (
+                      <span className="inline-flex items-center gap-1 text-brand-600"><Package size={12} /> 入库: <b>{selected.totalQty.toFixed(1)}kg</b></span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -286,14 +373,14 @@ export default function Trace() {
             <div className="p-5 overflow-y-auto flex-1">
               <div className="flex items-center justify-between mb-5">
                 <h3 className="font-semibold text-ink-800 dark:text-ink-100 flex items-center gap-2"><ShieldCheck size={16} className="text-brand-500" /> 全链路溯源</h3>
-                <span className="text-xs text-ink-400 flex items-center gap-1"><RefreshCw size={11} /> 节点数 {selected.traceChain.length}</span>
+                <span className="text-xs text-ink-400 flex items-center gap-1"><RefreshCw size={11} /> 节点数 {getTimeline(selected).length}</span>
               </div>
               <div className="relative pl-2">
                 <div className="absolute left-[18px] top-2 bottom-2 w-0.5 bg-gradient-to-b from-brand-200 via-accent-200 to-success-200 rounded-full" />
                 <div className="space-y-5">
-                  {selected.traceChain.map((n, i) => {
+                  {getTimeline(selected).map((n, i) => {
                     const stage = traceStageMap[n.stage as TraceStage];
-                    const isLast = i === selected.traceChain.length - 1;
+                    const isLast = i === getTimeline(selected).length - 1;
                     return (
                       <div key={i} className="relative flex gap-4">
                         <div className={cn(
@@ -317,7 +404,7 @@ export default function Trace() {
                                 <span className={cn('text-sm font-bold', stage.color)}>{stage.label}</span>
                                 <span className="text-[11px] text-ink-400">#节点{i + 1}</span>
                               </div>
-                              <span className="text-[11px] text-ink-500">{formatDateTime(n.timestamp)}</span>
+                              <span className="text-[11px] text-ink-500">{formatDateTime(n.ts)}</span>
                             </div>
                             <div className="space-y-1.5 text-xs">
                               <div className="flex items-center gap-2 text-ink-600 dark:text-ink-300">
@@ -328,10 +415,10 @@ export default function Trace() {
                                 <User size={12} className="text-ink-400 shrink-0" />
                                 <span>操作员：{n.operator}</span>
                               </div>
-                              {n.temperature !== undefined && (
+                              {n.temp !== undefined && (
                                 <div className="flex items-center gap-2 text-ink-600 dark:text-ink-300">
-                                  <Thermometer size={12} className={n.temperature > 0 ? 'text-warning-500' : 'text-brand-500'} />
-                                  <span>温控：<b>{n.temperature}°C</b> <span className="text-ink-400 ml-1">（冷链标准 -18°C±2）</span></span>
+                                  <Thermometer size={12} className={n.temp > 0 ? 'text-warning-500' : 'text-brand-500'} />
+                                  <span>温控：<b>{n.temp}°C</b> <span className="text-ink-400 ml-1">（冷链标准 -18°C±2）</span></span>
                                 </div>
                               )}
                               {n.note && (
@@ -352,15 +439,24 @@ export default function Trace() {
               <div className="mt-6 grid grid-cols-3 gap-3 text-xs">
                 <div className="rounded-xl p-3 bg-brand-50/60 border border-brand-100">
                   <div className="text-ink-500">质检报告</div>
-                  <div className={cn('mt-1 font-semibold', selected.qaReport.includes('⚠️') ? 'text-danger-600' : 'text-success-600')}>{selected.qaReport}</div>
+                  <div className="mt-1 font-semibold text-success-600">
+                    {typeof selected.qaReport === 'string'
+                      ? selected.qaReport
+                      : `合格 · ${selected.qaReport?.score}分`}
+                  </div>
                 </div>
                 <div className="rounded-xl p-3 bg-ink-50 border border-ink-100">
                   <div className="text-ink-500">涉及门店</div>
-                  <div className="mt-1 font-semibold text-ink-800">{selected.affectedStores.length} 家</div>
+                  <div className="mt-1 font-semibold text-ink-800">{getAffectedStoreNames(selected).length} 家</div>
                 </div>
                 <div className="rounded-xl p-3 bg-accent-50/60 border border-accent-100">
                   <div className="text-ink-500">预计影响库存</div>
-                  <div className="mt-1 font-semibold text-accent-700">¥{(8600 + selected.batchNo.charCodeAt(10) * 37).toLocaleString()}</div>
+                  <div className="mt-1 font-semibold text-accent-700">
+                    ¥{(selected.totalQty
+                      ? Math.round(selected.totalQty * 2800)
+                      : 8600 + selected.batchNo.charCodeAt(10) * 37
+                    ).toLocaleString()}
+                  </div>
                 </div>
               </div>
             </div>
