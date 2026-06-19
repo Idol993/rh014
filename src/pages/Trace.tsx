@@ -324,6 +324,19 @@ export default function Trace() {
                   </tr>
                 );
               })}
+              {data.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-5 py-16 text-center">
+                    <div className="w-16 h-16 rounded-2xl bg-ink-50 mx-auto flex items-center justify-center mb-3">
+                      <Search size={22} className="text-ink-300" />
+                    </div>
+                    <div className="font-semibold text-ink-700">未找到匹配的批次</div>
+                    <div className="text-xs text-ink-400 mt-1">
+                      尝试更换关键词，可按采购单号、食材名、批次号、供应商搜索
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -464,11 +477,18 @@ export default function Trace() {
             <div className="p-5 border-t border-ink-100 dark:border-ink-800 flex flex-wrap gap-3 items-center justify-between bg-ink-50/40">
               <div className="text-xs text-ink-500">
                 <StoreIcon size={12} className="inline mr-1" />
-                涉及门店：{selected.affectedStores.map(id => STORES.find(s => s.id === id)?.city).filter(Boolean).join('、')}
+                涉及门店：{getAffectedStoreNames(selected).join('、')}
               </div>
               <div className="flex gap-2">
                 <button onClick={() => setSelected(null)} className="btn-secondary !py-2 !text-xs">关闭</button>
-                <button onClick={() => { toggleLock(selected.id); setSelected(null); }} className={cn(selected.status === 'locked' ? 'btn-secondary !py-2 !text-xs text-success-600 gap-1' : 'btn-danger !py-2 !text-xs gap-1')}>
+                <button
+                  onClick={() => {
+                    toggleLock(selected.id);
+                    const next = batches.find(b => b.id === selected.id);
+                    if (next) setSelected(next);
+                  }}
+                  className={cn(selected.status === 'locked' ? 'btn-secondary !py-2 !text-xs text-success-600 gap-1' : 'btn-danger !py-2 !text-xs gap-1')}
+                >
                   {selected.status === 'locked' ? <><Unlock size={13} /> 解除锁定</> : <><Lock size={13} /> 一键全门店锁定</>}
                 </button>
               </div>

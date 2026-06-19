@@ -233,10 +233,28 @@ export default function Orders() {
                               <td className="px-3 py-2.5 text-center text-xs text-ink-400">
                                 {Math.max(...o.items.map(i => i.cookTime))} 分钟
                               </td>
-                              <td className="px-4 py-2.5 text-right font-display text-lg font-bold text-accent-600">
+                              <td className="px-4 py-2.5 text-right font-semibold text-ink-700">
                                 {formatCurrency(o.totalAmount)}
                               </td>
                             </tr>
+                            {o.discountAmount && o.discountAmount > 0 && (
+                              <tr className="border-t border-ink-100/50">
+                                <td colSpan={4} className="px-4 py-2 text-right text-xs text-success-600">
+                                  <Tag size={10} className="inline mr-1" />{o.usedCouponName || '会员券抵扣'}
+                                </td>
+                                <td className="px-4 py-2 text-right font-semibold text-success-600">
+                                  -{formatCurrency(o.discountAmount)}
+                                </td>
+                              </tr>
+                            )}
+                            {o.discountAmount && o.discountAmount > 0 && (
+                              <tr className="border-t border-ink-200/60 bg-white/60 dark:bg-ink-900/40">
+                                <td colSpan={4} className="px-4 py-2.5 text-right text-sm font-semibold text-ink-800">实付金额</td>
+                                <td className="px-4 py-2.5 text-right font-display text-lg font-bold text-accent-600">
+                                  {formatCurrency(o.finalAmount ?? o.totalAmount - o.discountAmount)}
+                                </td>
+                              </tr>
+                            )}
                           </tfoot>
                         </table>
                       </div>

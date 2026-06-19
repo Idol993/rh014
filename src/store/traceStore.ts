@@ -68,13 +68,19 @@ export const useTraceStore = create<TraceState>()(
       searchBatches: (kw) => {
         if (!kw.trim()) return get().batches;
         const k = kw.trim().toLowerCase();
-        return get().batches.filter(b =>
-          b.batchNo.toLowerCase().includes(k) ||
-          b.skuName.toLowerCase().includes(k) ||
-          (b.purchaseOrderId && b.purchaseOrderId.toLowerCase().includes(k)) ||
-          b.supplier.toLowerCase().includes(k) ||
-          b.skuIds.some(id => id.toLowerCase().includes(k))
-        );
+        return get().batches.filter(b => {
+          const hay = [
+            b.batchNo,
+            b.skuName,
+            b.ingredientName,
+            b.supplier,
+            b.supplierName,
+            b.purchaseOrderId,
+            ...(b.skuIds || []),
+            ...(b.affectedStores || []),
+          ].filter(Boolean).map(s => String(s).toLowerCase());
+          return hay.some(h => h.includes(k));
+        });
       },
     }),
     { name: 'rh-trace-store' }

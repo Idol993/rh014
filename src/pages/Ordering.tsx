@@ -229,23 +229,25 @@ export default function Ordering() {
       cookTime: it.cookTime,
     }));
 
-    let usedCouponId: string | undefined;
-    let usedCouponName: string | undefined;
-    let final = cart.totalAmount();
-    if (selectedMemberId && selectedCoupon) {
-      const ok = useCoupon(selectedMemberId, selectedCoupon.id, `TMP_${Date.now()}`);
-      if (ok) {
-        usedCouponId = selectedCoupon.id;
-        usedCouponName = selectedCoupon.name;
-        final = finalAmount;
-      }
-    }
-
     const order = addOrder(storeId, {
       tableNo: cart.tableNo,
       items,
       totalAmount: cart.totalAmount(),
     });
+
+    let usedCouponId: string | undefined;
+    let usedCouponName: string | undefined;
+    let discount = 0;
+    let final = cart.totalAmount();
+    if (selectedMemberId && selectedCoupon) {
+      const redeemed = useCoupon(selectedMemberId, selectedCoupon.id, order.orderNo);
+      if (redeemed) {
+        usedCouponId = selectedCoupon.id;
+        usedCouponName = selectedCoupon.name;
+        discount = discountAmount;
+        final = finalAmount;
+      }
+    }
 
     useOrderStore.setState(s => ({
       ordersMap: {
@@ -259,7 +261,7 @@ export default function Ordering() {
                 memberLevel: selectedMember?.level,
                 usedCouponId,
                 usedCouponName,
-                discountAmount,
+                discountAmount: discount,
                 finalAmount: final,
               }
             : o
@@ -270,7 +272,7 @@ export default function Ordering() {
     pushToast({
       type: 'success',
       title: '🎉 下单成功',
-      desc: `订单 ${order.orderNo} · ${cart.items.length}道菜品 · ${discountAmount > 0 ? `已用${usedCouponName}优惠¥${discountAmount} · ` : ''}实付¥${final}`,
+      desc: `订单 ${order.orderNo} · ${cart.items.length}道菜品 · ${discount > 0 ? `已用${usedCouponName}优惠¥${discount} · ` : ''}实付¥${final}`,
     });
     cart.clear();
     setSelectedCouponId(null);
