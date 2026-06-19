@@ -6,7 +6,8 @@ import { cn } from '@/lib/utils';
 import { DISHES } from '@/mock/data';
 import { useCartStore } from '@/store/cartStore';
 import { useAuthStore } from '@/store/authStore';
-import type { Dish, DishCategory } from '@/types';
+import { useOrderStore } from '@/store/orderStore';
+import type { Dish, DishCategory, OrderItem } from '@/types';
 import { pushToast } from '@/components/Topbar';
 
 const CATEGORIES: (DishCategory | '推荐')[] = ['推荐', '招牌', '热菜', '主食', '汤品', '饮品', '小吃'];
@@ -105,21 +106,24 @@ function DishCard({ dish, onAdd }: { dish: Dish; onAdd: (d: Dish) => void }) {
 export default function Ordering() {
   const { user } = useAuthStore();
   const cart = useCartStore();
+  const addOrder = useOrderStore(s => s.addOrder);
   const [activeCat, setActiveCat] = useState<DishCategory | '推荐'>('推荐');
   const [kw, setKw] = useState('');
   const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
   const [showCart, setShowCart] = useState(false);
 
+  const availableDishes = useMemo(() => DISHES.filter(d => d.stock > 0), []);
+
   const filtered = useMemo(() => {
     let list = activeCat === '推荐'
-      ? DISHES.filter(d => d.isHot || d.salesVolume > 200)
-      : DISHES.filter(d => d.category === activeCat);
+      ? availableDishes.filter(d => d.isHot || d.salesVolume > 200)
+      : availableDishes.filter(d => d.category === activeCat);
     if (kw.trim()) {
       const k = kw.trim().toLowerCase();
       list = list.filter(d => d.name.toLowerCase().includes(k) || d.description.toLowerCase().includes(k));
     }
-    return [...list].sort((a, b) => (b.stock === 0 ? 0 : 1) - (a.stock === 0 ? 0 : 1) || b.salesVolume - a.salesVolume);
-  }, [activeCat, kw]);
+    return [...list].sort((a, b) => b.salesVolume - a.salesVolume);
+  }, [activeCat, kw, availableDishes]);
 
   const recommends = useMemo(() => {
     if (!selectedDish?.recommendPairs?.length) return [];
@@ -133,7 +137,20 @@ export default function Ordering() {
 
   const placeOrder = () => {
     if (cart.items.length === 0) return;
-    pushToast({ type: 'success', title: '🎉 下单成功', desc: `合计 ¥${cart.totalAmount().toFixed(2)}，已发送后厨` });
+    const storeId = user?.storeId ?? 's01';
+    const items: OrderItem[] = cart.items.map(it => ({
+      dishId: it.dishId,
+      dishName: it.dishName,
+      quantity: it.quantity,
+      price: it.price,
+      cookTime: it.cookTime,
+    }));
+    const order = addOrder(storeId, {
+      tableNo: cart.tableNo,
+      items,
+      totalAmount: cart.totalAmount(),
+    });
+    pushToast({ type: 'success', title: '🎉 下单成功', desc: `订单 ${order.orderNo} · ${cart.items.length}道菜品已发送后厨` });
     cart.clear();
     setShowCart(false);
   };
@@ -180,11 +197,12 @@ export default function Ordering() {
             <div className="space-y-1 sticky top-20">
               {CATEGORIES.map(cat => {
                 const count = cat === '推荐'
+                  ? availableDishes.filter(d => d.isHot || d.salesVolume > 200).length
+                  : availableDishes.filter(d => d.category === cat).length;
+                const totalCount = cat === '推荐'
                   ? DISHES.filter(d => d.isHot || d.salesVolume > 200).length
                   : DISHES.filter(d => d.category === cat).length;
-                const soldOutCount = cat === '推荐'
-                  ? DISHES.filter(d => (d.isHot || d.salesVolume > 200) && d.stock === 0).length
-                  : DISHES.filter(d => d.category === cat && d.stock === 0).length;
+                const soldOutCount = totalCount - count;
                 return (
                   <button
                     key={cat}
@@ -193,15 +211,17 @@ export default function Ordering() {
                       'relative w-full text-left px-3 py-3 text-sm transition-all duration-200',
                       activeCat === cat
                         ? 'text-accent-600 font-semibold bg-white'
-                        : 'text-ink-500 hover:text-ink-800 hover:bg-white/60'
+                        : 'text-ink-500 hover:text-ink-800 hover:bg-white/60',
+                      count === 0 && 'opacity-50'
                     )}
+                    disabled={count === 0}
                   >
                     {activeCat === cat && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r bg-accent-gradient" />}
                     <div className="flex items-center gap-1">
                       <span className="truncate">{cat}</span>
-                      {soldOutCount > 0 && <span className="text-[9px] text-danger-500">-{soldOutCount}</span>}
+                      {soldOutCount > 0 && <span className="text-[9px] text-danger-500">售完{soldOutCount}</span>}
                     </div>
-                    <div className="text-[10px] mt-0.5 text-ink-400">{count}道</div>
+                    <div className="text-[10px] mt-0.5 text-ink-400">可点 {count} 道</div>
                   </button>
                 );
               })}
@@ -209,7 +229,7 @@ export default function Ordering() {
           </div>
 
           <div className="flex-1 p-4 pb-28 space-y-3">
-            {activeCat === '推荐' && !kw && (
+            {activeCat === '推荐' && !kw && filtered.length > 0 && (
               <div className="rounded-2xl p-4 mb-2 border border-accent-200/60 bg-gradient-to-r from-accent-50 via-brand-50/60 to-white animate-fade-in-up">
                 <div className="flex items-center gap-2 mb-2">
                   <Sparkles size={15} className="text-accent-500" />
@@ -231,21 +251,33 @@ export default function Ordering() {
             )}
 
             {filtered.length === 0 && (
-              <div className="py-20 text-center text-ink-400 text-sm">
-                <div className="text-5xl mb-3">🍽️</div>
-                暂无匹配的菜品
+              <div className="py-24 text-center">
+                <div className="text-6xl mb-4 animate-pulse-soft">🍽️</div>
+                <div className="font-semibold text-ink-800 text-lg mb-1">
+                  {kw ? '暂无匹配的菜品' : '本分类已全部售罄'}
+                </div>
+                <div className="text-sm text-ink-400">
+                  {kw ? '换个关键词试试吧' : '明日赶早，敬请期待～'}
+                </div>
+                {kw && (
+                  <button onClick={() => setKw('')} className="mt-4 btn-secondary !text-xs">
+                    清除搜索
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="space-y-3">
-              {filtered.map((d, i) => (
-                <div key={d.id} className="animate-fade-in-up" style={{ animationDelay: `${i * 40}ms` }}>
-                  <div onClick={() => setSelectedDish(d)} className="cursor-pointer">
-                    <DishCard dish={d} onAdd={handleAdd} />
+            {filtered.length > 0 && (
+              <div className="space-y-3">
+                {filtered.map((d, i) => (
+                  <div key={d.id} className="animate-fade-in-up" style={{ animationDelay: `${i * 40}ms` }}>
+                    <div onClick={() => setSelectedDish(d)} className="cursor-pointer">
+                      <DishCard dish={d} onAdd={handleAdd} />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

@@ -6,7 +6,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line,
 } from 'recharts';
 import { cn } from '@/lib/utils';
-import { MEMBERS } from '@/mock/data';
+import { useMemberStore } from '@/store/memberStore';
 import { memberLevelMap, maskPhone, formatCurrency, formatAgo, formatNumber } from '@/utils/formatters';
 import type { Member, MemberLevel } from '@/types';
 import { pushToast } from '@/components/Topbar';
@@ -30,30 +30,39 @@ function triggerRule(m: Member): { shouldTrigger: boolean; reason: string; coupo
 export default function Members() {
   const [kw, setKw] = useState('');
   const [levelFilter, setLevelFilter] = useState<MemberLevel | 'all'>('all');
-  const [selected, setSelected] = useState<Member | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const members = useMemberStore(s => s.members);
+  const couponRecords = useMemberStore(s => s.couponRecords);
+  const sendCoupon = useMemberStore(s => s.sendCoupon);
+  const batchTrigger = useMemberStore(s => s.batchTrigger);
+
+  const selected = useMemo(() => {
+    if (!selectedId) return null;
+    return members.find(m => m.id === selectedId) ?? null;
+  }, [selectedId, members]);
 
   const data = useMemo(() => {
-    let list = MEMBERS;
+    let list = members;
     if (kw.trim()) {
       const k = kw.trim();
       list = list.filter(m => m.name.includes(k) || m.phone.includes(k));
     }
     if (levelFilter !== 'all') list = list.filter(m => m.level === levelFilter);
     return [...list].sort((a, b) => b.totalSpent - a.totalSpent);
-  }, [kw, levelFilter]);
+  }, [kw, levelFilter, members]);
 
   const kpi = useMemo(() => {
-    const total = MEMBERS.length;
-    const active = MEMBERS.filter(m => (Date.now() - m.lastOrderAt) < 7 * 24 * 3600 * 1000).length;
-    const sum = MEMBERS.reduce((s, m) => s + m.totalSpent, 0);
-    const dormant = MEMBERS.filter(m => (Date.now() - m.lastOrderAt) >= 14 * 24 * 3600 * 1000).length;
+    const total = members.length;
+    const active = members.filter(m => (Date.now() - m.lastOrderAt) < 7 * 24 * 3600 * 1000).length;
+    const sum = members.reduce((s, m) => s + m.totalSpent, 0);
+    const dormant = members.filter(m => (Date.now() - m.lastOrderAt) >= 14 * 24 * 3600 * 1000).length;
     return { total, active, avg: Math.round(sum / total), dormant };
-  }, []);
+  }, [members]);
 
   const pieData = useMemo(() => {
     const levels: MemberLevel[] = ['bronze', 'silver', 'gold', 'platinum'];
-    return levels.map(l => ({ name: memberLevelMap[l].label, value: MEMBERS.filter(m => m.level === l).length }));
-  }, []);
+    return levels.map(l => ({ name: memberLevelMap[l].label, value: members.filter(m => m.level === l).length }));
+  }, [members]);
 
   const funnel = [
     { name: '曝光用户', value: 12850, color: '#CBD5E1' },
@@ -74,15 +83,21 @@ export default function Members() {
   const handleSendCoupon = (m: Member) => {
     const r = triggerRule(m);
     if (r.coupon) {
-      pushToast({ type: 'success', title: `🎫 已发放「${r.coupon.name}」`, desc: `至 ${m.name} · ${maskPhone(m.phone)}` });
+      const ok = sendCoupon(m.id, { ...r.coupon, expireAt: Date.now() + 14 * 24 * 3600 * 1000, type: r.coupon.type as 'discount' | 'amount' }, r.reason);
+      if (ok) {
+        pushToast({ type: 'success', title: `🎫 已发放「${r.coupon.name}」`, desc: `至 ${m.name} · ${maskPhone(m.phone)}` });
+      }
     } else {
-      pushToast({ type: 'info', title: '已手动发放无门槛券', desc: `至 ${m.name}` });
+      const ok = sendCoupon(m.id, { name: '会员专享无门槛券', value: 20, threshold: 0, type: 'amount', expireAt: Date.now() + 30 * 24 * 3600 * 1000 }, '手动发放');
+      if (ok) {
+        pushToast({ type: 'info', title: '已手动发放无门槛券', desc: `至 ${m.name}` });
+      }
     }
   };
 
-  const batchTrigger = () => {
-    const n = MEMBERS.filter(m => triggerRule(m).shouldTrigger).length;
-    pushToast({ type: 'success', title: '⚡ 复购券引擎启动', desc: `检测到 ${n} 位符合条件会员，优惠券正在发放…` });
+  const handleBatchTrigger = () => {
+    const r = batchTrigger();
+    pushToast({ type: 'success', title: '⚡ 复购券引擎启动', desc: `检测到 ${r.count} 位符合条件会员，优惠券已发放` });
   };
 
   return (
@@ -178,7 +193,7 @@ export default function Members() {
               <h3 className="section-title !text-lg flex items-center gap-2"><Gift size={16} className="text-accent-500" /> 复购券引擎</h3>
               <p className="text-xs text-ink-500 mt-0.5">基于消费频次自动触发</p>
             </div>
-            <button onClick={batchTrigger} className="btn-primary !py-1.5 !text-xs gap-1">
+            <button onClick={handleBatchTrigger} className="btn-primary !py-1.5 !text-xs gap-1">
               <Send size={12} /> 立即扫描
             </button>
           </div>
@@ -258,7 +273,7 @@ export default function Members() {
                   const r = triggerRule(m);
                   const levelMeta = memberLevelMap[m.level];
                   return (
-                    <tr key={m.id} className="border-t border-ink-100 dark:border-ink-800 hover:bg-ink-50/60 transition-colors cursor-pointer" onClick={() => setSelected(m)}>
+                    <tr key={m.id} className="border-t border-ink-100 dark:border-ink-800 hover:bg-ink-50/60 transition-colors cursor-pointer" onClick={() => setSelectedId(m.id)}>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-brand-100 to-accent-100 flex items-center justify-center text-lg">{m.avatar}</div>
@@ -323,34 +338,32 @@ export default function Members() {
           <div className="p-5 border-t border-ink-100 dark:border-ink-800">
             <h4 className="font-semibold text-ink-800 text-sm mb-3 flex items-center gap-1.5"><Tag size={14} className="text-accent-500" /> 最近领券记录</h4>
             <div className="space-y-2.5">
-              {[
-                { m: '李女士', c: '满150减30', t: '复购触发', ago: '2分钟前' },
-                { m: '王总', c: '30元无门槛', t: '消费达标', ago: '15分钟前' },
-                { m: '陈小姐', c: '生日券50元', t: '生日关怀', ago: '1小时前' },
-                { m: '张先生', c: '全单8折', t: '休眠唤醒', ago: '2小时前' },
-                { m: '黄先生', c: '复购满减券', t: '连续7天未下单', ago: '3小时前' },
-              ].map((r, i) => (
-                <div key={i} className="flex items-center justify-between gap-3 rounded-xl p-2.5 bg-ink-50/60 hover:bg-ink-50 transition-colors text-xs">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs shadow-sm">👤</span>
-                    <div className="min-w-0">
-                      <div className="font-medium text-ink-800 truncate">{r.m} · <span className="text-accent-600">{r.c}</span></div>
-                      <div className="text-[10px] text-ink-400 mt-0.5">{r.t}</div>
+              {couponRecords.length === 0 ? (
+                <div className="py-4 text-center text-xs text-ink-400">暂无领券记录</div>
+              ) : (
+                couponRecords.slice(0, 8).map((r, i) => (
+                  <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl p-2.5 bg-ink-50/60 hover:bg-ink-50 transition-colors text-xs animate-fade-in-up" style={{ animationDelay: `${i * 30}ms` }}>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-xs shadow-sm">👤</span>
+                      <div className="min-w-0">
+                        <div className="font-medium text-ink-800 truncate">{r.memberName} · <span className="text-accent-600">{r.couponName}</span></div>
+                        <div className="text-[10px] text-ink-400 mt-0.5">{r.triggerType}</div>
+                      </div>
                     </div>
+                    <span className="text-[10px] text-ink-400 shrink-0">{formatAgo(r.createdAt)}</span>
                   </div>
-                  <span className="text-[10px] text-ink-400 shrink-0">{r.ago}</span>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>
       </div>
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/55 backdrop-blur-sm p-4 animate-fade-in" onClick={() => setSelected(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/55 backdrop-blur-sm p-4 animate-fade-in" onClick={() => setSelectedId(null)}>
           <div className="w-full max-w-lg card overflow-hidden animate-fade-in-up" onClick={e => e.stopPropagation()}>
             <div className="relative h-32 bg-gradient-to-br from-brand-500 via-brand-400 to-accent-500 text-white p-5">
-              <button onClick={() => setSelected(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur flex items-center justify-center hover:bg-white/30">✕</button>
+              <button onClick={() => setSelectedId(null)} className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/20 backdrop-blur flex items-center justify-center hover:bg-white/30">✕</button>
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center text-4xl border-2 border-white/30 shadow-lg">{selected.avatar}</div>
                 <div>

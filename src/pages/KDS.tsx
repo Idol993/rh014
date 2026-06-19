@@ -24,9 +24,10 @@ function useTick(interval = 1000) {
   }, [interval]);
 }
 
-function OrderCard({ order, onAction }: {
+function OrderCard({ order, onAction, isNew }: {
   order: Order;
   onAction: (id: string, to: OrderStatus) => void;
+  isNew?: boolean;
 }) {
   useTick(1000);
   const cd = formatCountdown(order.shouldServeAt);
@@ -38,7 +39,9 @@ function OrderCard({ order, onAction }: {
 
   const maxCook = Math.max(...order.items.map(i => i.cookTime));
 
-  const borderTone = timeout
+  const borderTone = isNew
+    ? 'border-success-400 shadow-[0_0_0_2px_rgba(16,185,129,0.4),0_0_40px_-10px_rgba(16,185,129,0.6)]'
+    : timeout
     ? 'border-danger-500 shadow-[0_0_0_2px_rgba(239,68,68,0.35),0_10px_30px_-8px_rgba(239,68,68,0.5)]'
     : warn
     ? 'border-warning-500/70 shadow-[0_0_0_1px_rgba(245,158,11,0.3)]'
@@ -50,10 +53,16 @@ function OrderCard({ order, onAction }: {
 
   return (
     <div className={cn(
-      'rounded-2xl bg-white/[0.04] backdrop-blur border-2 p-4 transition-all duration-300 animate-fade-in-up group',
+      'rounded-2xl bg-white/[0.04] backdrop-blur border-2 p-4 transition-all duration-300 animate-fade-in-up group relative',
       borderTone,
-      timeout && 'animate-pulse-soft'
+      timeout && 'animate-pulse-soft',
+      isNew && 'animate-pulse-soft'
     )}>
+      {isNew && (
+        <div className="absolute -top-2.5 left-4 px-2.5 py-0.5 rounded-full bg-success-500 text-white text-[10px] font-bold tracking-wider flex items-center gap-1 shadow-lg">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse-soft" /> NEW · 新订单
+        </div>
+      )}
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -172,6 +181,7 @@ export default function KDS() {
   const serve = useOrderStore(s => s.serve);
   const updateStatus = useOrderStore(s => s.updateStatus);
   const lastServed = useOrderStore(s => s.lastServed);
+  const newOrderFlash = useOrderStore(s => s.newOrderFlash);
   const [muted, setMuted] = useState(false);
   const [kw, setKw] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -180,6 +190,19 @@ export default function KDS() {
   useEffect(() => {
     useOrderStore.setState({ ordersMap: {} });
   }, [refreshKey, storeId]);
+
+  useEffect(() => {
+    if (newOrderFlash && !muted) {
+      const order = orders.find(o => o.id === newOrderFlash);
+      if (order) {
+        pushToast({
+          type: 'success',
+          title: '🔔 新订单来啦',
+          desc: `桌号 ${order.tableNo} · ${order.items.length}道菜品`,
+        });
+      }
+    }
+  }, [newOrderFlash, orders, muted]);
 
   const stats = useMemo(() => {
     return {
@@ -330,7 +353,7 @@ export default function KDS() {
                     <div className="text-xs">暂无{title}订单</div>
                   </div>
                 ) : (
-                  list.map(o => <OrderCard key={o.id} order={o} onAction={handleAction} />)
+                  list.map(o => <OrderCard key={o.id} order={o} onAction={handleAction} isNew={o.id === newOrderFlash} />)
                 )}
               </div>
             </div>

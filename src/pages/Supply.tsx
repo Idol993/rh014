@@ -23,8 +23,13 @@ export default function Supply() {
   const storeName = user?.storeName ?? STORES[0].name;
   const [activeTab, setActiveTab] = useState<'suggest' | 'orders' | 'kitchen' | 'logistics'>('suggest');
   const [orders, setOrders] = useState<PurchaseOrder[]>(() => buildPurchaseOrders(storeId, storeName));
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const draftOrder = orders.find(o => o.status === 'draft');
+  const selectedOrder = useMemo(
+    () => selectedOrderId ? orders.find(o => o.id === selectedOrderId) ?? null : null,
+    [selectedOrderId, orders]
+  );
 
   const kpi = useMemo(() => {
     const pending = orders.filter(o => o.status !== 'received').length;
@@ -33,16 +38,17 @@ export default function Supply() {
   }, [orders]);
 
   const updateQty = (poId: string, skuId: string, delta: number) => {
-    setOrders(list => list.map(o => o.id === poId ? {
-      ...o,
-      items: o.items.map(it => it.skuId === skuId ? {
+    setOrders(list => list.map(o => {
+      if (o.id !== poId) return o;
+      const items = o.items.map(it => it.skuId === skuId ? {
         ...it,
         actualQty: Math.max(0, Math.round((it.actualQty + delta) * 10) / 10),
-      } : it),
-      totalCost: o.status === 'draft'
-        ? Math.round(o.items.reduce((s, it) => s + (it.skuId === skuId ? Math.max(0, it.actualQty + delta) : it.actualQty) * it.cost, 0))
-        : o.totalCost,
-    } : o));
+      } : it);
+      const totalCost = o.status === 'draft'
+        ? Math.round(items.reduce((s, it) => s + (it.actualQty > 0 ? it.actualQty : it.suggestedQty) * it.cost, 0))
+        : o.totalCost;
+      return { ...o, items, totalCost };
+    }));
   };
 
   const submitPO = (id: string) => {
@@ -147,8 +153,9 @@ export default function Supply() {
                 </thead>
                 <tbody>
                   {draftOrder.items.map((it, i) => {
-                    const diff = it.actualQty - it.suggestedQty;
-                    const pct = it.suggestedQty > 0 ? (it.actualQty / it.suggestedQty) : 1;
+                    const displayQty = it.actualQty > 0 ? it.actualQty : it.suggestedQty;
+                    const diff = displayQty - it.suggestedQty;
+                    const pct = it.suggestedQty > 0 ? (displayQty / it.suggestedQty) : 1;
                     return (
                       <tr key={it.skuId} className="border-t border-ink-100 dark:border-ink-800 hover:bg-ink-50/50">
                         <td className="px-5 py-3.5">
@@ -285,7 +292,7 @@ export default function Supply() {
                         {o.etaAt && <span className="flex items-center gap-1"><Clock size={12} /> 预计 {o.status === 'shipping' ? `${Math.floor((o.etaAt - Date.now()) / 3600000)}小时后` : formatDateTime(o.etaAt)}</span>}
                       </div>
                       <div className="flex gap-2">
-                        <button className="btn-secondary !text-xs !py-1.5">查看详情</button>
+                        <button onClick={() => setSelectedOrderId(o.id)} className="btn-secondary !text-xs !py-1.5">查看详情</button>
                         {o.status === 'shipping' && (
                           <button onClick={() => confirmReceived(o.id)} className="btn-primary !text-xs !py-1.5 gap-1">
                             <ScanLine size={12} /> 扫码收货
@@ -459,6 +466,157 @@ export default function Supply() {
                   <div className="text-xs text-ink-500 mt-0.5">AI共优化 <b className="text-success-600">28</b> 条线路，节省冷链费用 <b className="text-accent-600">¥36,480</b></div>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/55 backdrop-blur-sm p-4 animate-fade-in" onClick={() => setSelectedOrderId(null)}>
+          <div className="w-full max-w-2xl card overflow-hidden animate-fade-in-up max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="p-5 border-b border-ink-100 dark:border-ink-800 flex items-center justify-between bg-gradient-to-r from-brand-50/80 to-accent-50/50">
+              <div>
+                <h3 className="section-title !text-lg flex items-center gap-2">
+                  <FileText size={18} className="text-brand-500" />
+                  采购单详情
+                </h3>
+                <p className="text-xs text-ink-500 mt-0.5">
+                  {selectedOrder.id.toUpperCase()} · {selectedOrder.storeName}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className={cn(purchaseStatusMap[selectedOrder.status].chip, 'text-sm')}>
+                  {purchaseStatusMap[selectedOrder.status].label}
+                </span>
+                <button onClick={() => setSelectedOrderId(null)} className="w-8 h-8 rounded-full bg-ink-100 flex items-center justify-center text-ink-500 hover:bg-ink-200">
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-xl p-3 bg-ink-50/80 text-center">
+                  <div className="text-[11px] text-ink-500">SKU 数量</div>
+                  <div className="font-display text-xl font-bold text-ink-800 mt-1">{selectedOrder.items.length} 项</div>
+                </div>
+                <div className="rounded-xl p-3 bg-ink-50/80 text-center">
+                  <div className="text-[11px] text-ink-500">总金额</div>
+                  <div className="font-display text-xl font-bold text-accent-600 mt-1">{formatCurrency(selectedOrder.totalCost)}</div>
+                </div>
+                <div className="rounded-xl p-3 bg-ink-50/80 text-center">
+                  <div className="text-[11px] text-ink-500">生成时间</div>
+                  <div className="text-sm font-semibold text-ink-700 mt-1">{formatDateTime(selectedOrder.suggestedAt)}</div>
+                </div>
+              </div>
+
+              {selectedOrder.submittedAt && (
+                <div className="rounded-xl p-3 bg-success-50/60 border border-success-200 text-sm">
+                  <div className="flex items-center gap-2 text-success-700 font-medium">
+                    <CheckCircle2 size={15} /> 已提交至中央厨房
+                  </div>
+                  <div className="text-xs text-success-600 mt-0.5">提交时间：{formatDateTime(selectedOrder.submittedAt)}</div>
+                </div>
+              )}
+
+              <div>
+                <h4 className="text-sm font-semibold text-ink-800 mb-2.5 flex items-center gap-2">
+                  <Package size={14} className="text-brand-500" />
+                  商品明细
+                  <span className="text-xs text-ink-400 font-normal ml-auto">共 {selectedOrder.items.reduce((s, i) => s + (i.actualQty > 0 ? i.actualQty : i.suggestedQty), 0).toFixed(1)} {selectedOrder.items[0]?.unit || 'kg'}</span>
+                </h4>
+                <div className="rounded-xl border border-ink-100 dark:border-ink-800 overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead className="bg-ink-50/80">
+                      <tr className="text-[11px] uppercase tracking-wider text-ink-500">
+                        <th className="text-left px-4 py-2.5 font-medium">食材</th>
+                        <th className="text-center px-3 py-2.5 font-medium">单位</th>
+                        <th className="text-right px-3 py-2.5 font-medium">建议量</th>
+                        <th className="text-right px-3 py-2.5 font-medium">确认量</th>
+                        <th className="text-right px-3 py-2.5 font-medium">单价</th>
+                        <th className="text-right px-4 py-2.5 font-medium">小计</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedOrder.items.map((it, i) => {
+                        const qty = it.actualQty > 0 ? it.actualQty : it.suggestedQty;
+                        const diff = it.actualQty > 0 ? it.actualQty - it.suggestedQty : 0;
+                        return (
+                          <tr key={it.skuId} className="border-t border-ink-100 dark:border-ink-800 hover:bg-ink-50/40">
+                            <td className="px-4 py-2.5">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-ink-50 flex items-center justify-center text-base">
+                                  {['🥩', '🥗', '🌾', '🍋', '🥚', '🧀', '🫐', '🍞'][i % 8]}
+                                </div>
+                                <span className="font-medium text-ink-800 dark:text-ink-100 text-sm">{it.skuName}</span>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-ink-500 text-xs">{it.unit}</td>
+                            <td className="px-3 py-2.5 text-right text-ink-500 font-mono text-sm">{it.suggestedQty}</td>
+                            <td className="px-3 py-2.5 text-right">
+                              <span className={cn(
+                                'font-mono font-bold text-sm',
+                                diff > 0.01 ? 'text-success-600' : diff < -0.01 ? 'text-warning-600' : 'text-ink-800'
+                              )}>{qty}</span>
+                              {Math.abs(diff) > 0.01 && (
+                                <span className={cn('text-[10px] ml-1', diff > 0 ? 'text-success-500' : 'text-warning-500')}>
+                                  ({diff > 0 ? '+' : ''}{diff.toFixed(1)})
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-ink-600 text-sm">¥{it.cost}</td>
+                            <td className="px-4 py-2.5 text-right font-semibold text-ink-800 text-sm">¥{Math.round(qty * it.cost)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-ink-50/60 border-t-2 border-brand-200/50">
+                      <tr>
+                        <td colSpan={4} className="px-4 py-3 text-right text-sm text-ink-600">合计</td>
+                        <td className="px-3 py-3 text-right text-xs text-ink-400">
+                          建议 ¥{Math.round(selectedOrder.items.reduce((s, i) => s + i.suggestedQty * i.cost, 0))}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="font-display text-xl font-bold text-accent-600">{formatCurrency(selectedOrder.totalCost)}</span>
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+
+              <div className="relative py-2">
+                <div className="absolute top-1/2 left-0 right-0 h-px bg-ink-100" />
+                <div className="relative flex justify-between">
+                  {STEPS.map((s, i) => {
+                    const meta = purchaseStatusMap[selectedOrder.status];
+                    const done = meta.step >= i;
+                    const active = meta.step === i;
+                    return (
+                      <div key={s.key} className="flex flex-col items-center gap-1.5 flex-1 relative z-10">
+                        <div className={cn(
+                          'w-9 h-9 rounded-full flex items-center justify-center border-2 transition-colors',
+                          done && !active ? 'bg-success-500 border-success-500 text-white' :
+                          active ? 'bg-white border-accent-500 text-accent-500 shadow-glow animate-pulse-soft' :
+                          'bg-white border-ink-200 text-ink-300'
+                        )}>
+                          {done && !active ? <CheckCircle2 size={16} /> : <s.icon size={14} />}
+                        </div>
+                        <span className={cn('text-[10px]', active ? 'text-accent-600 font-semibold' : done ? 'text-success-600' : 'text-ink-400')}>{s.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-ink-100 dark:border-ink-800 bg-ink-50/40 flex gap-2 justify-end">
+              <button onClick={() => setSelectedOrderId(null)} className="btn-secondary !text-xs !py-2">关闭</button>
+              {selectedOrder.status === 'shipping' && (
+                <button onClick={() => { confirmReceived(selectedOrder.id); setSelectedOrderId(null); }} className="btn-primary !text-xs !py-2 gap-1">
+                  <ScanLine size={12} /> 确认收货
+                </button>
+              )}
             </div>
           </div>
         </div>
